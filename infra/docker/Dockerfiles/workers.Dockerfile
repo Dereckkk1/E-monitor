@@ -14,6 +14,7 @@ RUN CGO_ENABLED=0 GOOS=linux go build -o /out/audit-extent ./cmd/audit-extent
 RUN CGO_ENABLED=0 GOOS=linux go build -o /out/backfill-unretract-displaced ./cmd/backfill-unretract-displaced
 RUN CGO_ENABLED=0 GOOS=linux go build -o /out/backfill-twin-discriminative ./cmd/backfill-twin-discriminative
 RUN CGO_ENABLED=0 GOOS=linux go build -o /out/redisambiguate-twins ./cmd/redisambiguate-twins
+RUN CGO_ENABLED=0 GOOS=linux go build -o /out/redisambiguate-coverage ./cmd/redisambiguate-coverage
 RUN CGO_ENABLED=0 GOOS=linux go build -o /out/backfill-recategorize ./cmd/backfill-recategorize
 RUN CGO_ENABLED=0 GOOS=linux go build -o /out/backfill-anatel ./cmd/backfill-anatel
 RUN CGO_ENABLED=0 GOOS=linux go build -o /out/import-suggestions-hub ./cmd/import-suggestions-hub
@@ -37,6 +38,7 @@ COPY --from=builder /out/audit-extent  /usr/local/bin/audit-extent
 COPY --from=builder /out/backfill-unretract-displaced  /usr/local/bin/backfill-unretract-displaced
 COPY --from=builder /out/backfill-twin-discriminative  /usr/local/bin/backfill-twin-discriminative
 COPY --from=builder /out/redisambiguate-twins  /usr/local/bin/redisambiguate-twins
+COPY --from=builder /out/redisambiguate-coverage  /usr/local/bin/redisambiguate-coverage
 COPY --from=builder /out/backfill-recategorize  /usr/local/bin/backfill-recategorize
 COPY --from=builder /out/backfill-anatel  /usr/local/bin/backfill-anatel
 COPY --from=builder /out/import-suggestions-hub  /usr/local/bin/import-suggestions-hub

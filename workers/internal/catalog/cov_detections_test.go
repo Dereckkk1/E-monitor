@@ -541,7 +541,7 @@ func TestCovC_Detections_ErroDeBancoPropaga(t *testing.T) {
 	require.Error(t, dets.MarkAmbiguous(ctx, id, now))
 	require.Error(t, dets.MarkEvidenceExpired(ctx, id, now))
 	require.Error(t, dets.SetAuditCoverage(ctx, id, now, 0.1))
-	_, _, err = dets.FindCutWithSiblings(ctx, id)
+	_, _, err = dets.FindCutWithSiblings(ctx, id, w.station, now)
 	require.Error(t, err)
 	_, err = dets.FindSiblingDetectionInWindow(ctx, 1, w.station, now, 5)
 	require.Error(t, err)
@@ -569,9 +569,16 @@ func TestCovC_Detections_FindCutWithSiblings(t *testing.T) {
 	_, err := w.pool.Exec(w.ctx, `UPDATE materials SET fingerprint_status='ready' WHERE id = $1`, sib)
 	require.NoError(t, err)
 	notReady := covCSeedMaterial(t, w, "Corte Pendente", 10)
-	_ = notReady
+	// Irmão só é candidato onde PODE ter tocado: vinculado a esta emissora numa
+	// campanha viva. O pendente também é vinculado — o que o tira é não estar ready.
+	for _, m := range []uuid.UUID{sib, notReady} {
+		_, err = w.pool.Exec(w.ctx,
+			`INSERT INTO campaign_materials (campaign_id, material_id, target_stations) VALUES ($1, $2, $3)`,
+			w.camp, m, []uuid.UUID{w.station})
+		require.NoError(t, err)
+	}
 
-	self, siblings, err := dets.FindCutWithSiblings(w.ctx, w.mat)
+	self, siblings, err := dets.FindCutWithSiblings(w.ctx, w.mat, w.station, covCDay(0))
 	require.NoError(t, err)
 	assert.Equal(t, w.mat, self.ID)
 	assert.Equal(t, 30, self.DurationSeconds)
@@ -580,7 +587,7 @@ func TestCovC_Detections_FindCutWithSiblings(t *testing.T) {
 	assert.Equal(t, 15, siblings[0].DurationSeconds, "14.6s arredonda para 15")
 
 	// UUID que não é material (commercial legado / inexistente): self zero, sem irmãos.
-	self, siblings, err = dets.FindCutWithSiblings(w.ctx, uuid.New())
+	self, siblings, err = dets.FindCutWithSiblings(w.ctx, uuid.New(), w.station, covCDay(0))
 	require.NoError(t, err)
 	assert.Equal(t, SiblingCut{}, self)
 	assert.Empty(t, siblings)

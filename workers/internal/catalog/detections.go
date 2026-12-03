@@ -940,16 +940,29 @@ type SiblingCut struct {
 }
 
 // FindCutWithSiblings, given an attributed master UUID, returns that master's own
-// (short_id, duration) plus the OTHER ready material masters of the same client.
+// (short_id, duration) plus the OTHER ready material masters of the same client
+// that COULD have aired on stationID at detectedAt.
 // The siblings come from the catalog (materials), NOT from detection rows — so a
 // cut that was suppressed/retracted and has no row is still found. This is what
-// lets the audit re-fingerprint the clip against every cut of the client and pick
-// the one it really matches.
+// lets the audit re-fingerprint the clip against every eligible cut of the client
+// and pick the one it really matches.
+//
+// "Could have aired" is the SAME rule evidence.resolveAttribution applies before
+// it accepts a reattribution: the material is linked (campaign_materials) to a
+// programada/ativa campaign that targets this station and whose date range
+// contains the airing day in America/Sao_Paulo. LOCKSTEP — change one, change
+// the other. A candidate that fails this rule can never be reattributed to, so
+// listing it buys nothing; it only lets a retired creative win the coverage
+// comparison and make the caller give up ("winner has no resolvable campaign").
+// That is the 2026-12-03 incident: a retired 15s twin with a lower short_id tied
+// with the 15s cut on air, won the tie-break, could not be resolved, and every
+// 15s airing stayed counted as the 30s cut. See
+// docs/incidents/incident-2026-12-03-retired-twin-blocks-coverage-disambiguation.md.
 //
 // When the master UUID is not a material (legacy commercial), self is zero and
 // siblings is empty — the caller then leaves attribution unchanged (the material
 // library is where the 15s/30s confusion lives).
-func (d *Detections) FindCutWithSiblings(ctx context.Context, masterID uuid.UUID) (self SiblingCut, siblings []SiblingCut, err error) {
+func (d *Detections) FindCutWithSiblings(ctx context.Context, masterID, stationID uuid.UUID, detectedAt time.Time) (self SiblingCut, siblings []SiblingCut, err error) {
 	var clientID uuid.UUID
 	var dur float64
 	err = d.pool.QueryRow(ctx,
@@ -965,10 +978,20 @@ func (d *Detections) FindCutWithSiblings(ctx context.Context, masterID uuid.UUID
 	self.DurationSeconds = int(dur + 0.5)
 
 	rows, err := d.pool.Query(ctx, `
-		SELECT id, short_id, duration_seconds
-		FROM materials
-		WHERE client_id = $1 AND id <> $2 AND fingerprint_status = 'ready'`,
-		clientID, masterID)
+		SELECT m.id, m.short_id, m.duration_seconds
+		FROM materials m
+		WHERE m.client_id = $1 AND m.id <> $2 AND m.fingerprint_status = 'ready'
+		  AND EXISTS (
+		      SELECT 1
+		      FROM campaign_materials cm
+		      JOIN campaigns ca ON ca.id = cm.campaign_id
+		      WHERE cm.material_id = m.id
+		        AND $3 = ANY(cm.target_stations)
+		        AND ca.status IN ('programada','ativa')
+		        AND ($4 AT TIME ZONE 'America/Sao_Paulo')::date BETWEEN ca.start_date AND ca.end_date
+		  )
+		ORDER BY m.short_id`,
+		clientID, masterID, stationID, detectedAt)
 	if err != nil {
 		return self, nil, err
 	}

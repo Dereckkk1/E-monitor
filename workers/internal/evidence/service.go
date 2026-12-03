@@ -600,6 +600,74 @@ func (s *Service) runAuditOrReject(
 	return true
 }
 
+// coverageVerdict é a DECISÃO da arbitragem por cobertura (§18.2.2 v2) antes de
+// qualquer escrita: quem o clipe realmente cobre e o que o co-fire guard manda
+// fazer com isso. Existe separada da aplicação pra que o preview do reparo
+// histórico (cmd/redisambiguate-coverage, dry-run) mostre EXATAMENTE o que o
+// --apply e o pass-path vivo fariam — uma função só decide pros três.
+type coverageVerdict struct {
+	Self     catalog.SiblingCut           // o corte atribuído hoje
+	Winner   CutCoverage                  // o irmão que o clipe cobre materialmente mais
+	Existing *catalog.SiblingDetectionRow // row do vencedor na janela (nil = não existe)
+	Action   cofireAction
+}
+
+// evaluateByCoverage re-audita o clipe contra os irmãos ELEGÍVEIS do corte
+// atribuído (vinculados a esta emissora numa campanha viva na data — ver
+// catalog.FindCutWithSiblings) e devolve o veredito. ok=false quando não há o que
+// fazer: sem irmãos, falha de leitura, ou o corte atribuído já vence. Só lê.
+func (s *Service) evaluateByCoverage(
+	ctx context.Context,
+	detectionID uuid.UUID,
+	detectedAt time.Time,
+	stationID, commercialID uuid.UUID,
+	attributedCoverage float64,
+	pcm []float32,
+) (coverageVerdict, bool) {
+	self, sibs, err := s.detections.FindCutWithSiblings(ctx, commercialID, stationID, detectedAt)
+	if err != nil {
+		s.log.Warn("evidence: reattribute — sibling lookup failed",
+			zap.String("detection_id", detectionID.String()), zap.Error(err))
+		return coverageVerdict{}, false
+	}
+	if len(sibs) == 0 {
+		return coverageVerdict{}, false // no siblings → nothing to disambiguate
+	}
+
+	best := CutCoverage{ShortID: self.ShortID, DurationSeconds: self.DurationSeconds, Coverage: attributedCoverage}
+	for _, sib := range sibs {
+		res, err := s.auditor.AuditEvidence(ctx, sib.ID, pcm)
+		if err != nil {
+			s.log.Warn("evidence: reattribute — sibling audit failed",
+				zap.String("detection_id", detectionID.String()),
+				zap.Int32("sibling_short_id", sib.ShortID), zap.Error(err))
+			continue
+		}
+		cand := CutCoverage{ShortID: sib.ShortID, DurationSeconds: sib.DurationSeconds, Coverage: res.Coverage}
+		if chooseByCoverage(best, cand) == cand.ShortID {
+			best = cand
+		}
+	}
+	if best.ShortID == self.ShortID {
+		return coverageVerdict{}, false // attributed cut already wins → leave as-is
+	}
+
+	// §18.2.2-v2 co-fire guard. O irmão vencedor pode JÁ ter a tocada própria na
+	// janela: quando um material curto (subset de um spot longo) toca, o spot casa
+	// fraco na região compartilhada e cairia aqui. Reatribuir criaria contagem
+	// dobrada (incidente CLIENTE JULIETT 2026-06-30 — ver
+	// docs/superpowers/specs/2026-06-30-cofire-reattribution-dedup-design.md).
+	// Reusa o classificador do reject-path; no pass-path `self` está APROVADA, então
+	// Skip/Restore retratam `self`.
+	existing, ferr := s.detections.FindSiblingDetectionInWindow(ctx, best.ShortID, stationID, detectedAt, recoverRejWindowSeconds)
+	if ferr != nil {
+		s.log.Warn("evidence: co-fire — winner row lookup failed",
+			zap.String("detection_id", detectionID.String()), zap.Error(ferr))
+		return coverageVerdict{}, false
+	}
+	return coverageVerdict{Self: self, Winner: best, Existing: existing, Action: decideCofireAction(existing)}, true
+}
+
 // reattributeByCoverage implements §18.2.2 v2. After the primary audit passes,
 // it re-fingerprints the SAME evidence clip against each sibling cut of the
 // client (masters from the catalog — siblings need no detection row). If a
@@ -621,48 +689,13 @@ func (s *Service) reattributeByCoverage(
 	attributedCoverage float64,
 	pcm []float32,
 ) bool {
-	self, sibs, err := s.detections.FindCutWithSiblings(ctx, commercialID)
-	if err != nil {
-		s.log.Warn("evidence: reattribute — sibling lookup failed",
-			zap.String("detection_id", detectionID.String()), zap.Error(err))
+	verdict, ok := s.evaluateByCoverage(ctx, detectionID, detectedAt, stationID, commercialID, attributedCoverage, pcm)
+	if !ok {
 		return false
 	}
-	if len(sibs) == 0 {
-		return false // no siblings → nothing to disambiguate
-	}
+	self, best, existing := verdict.Self, verdict.Winner, verdict.Existing
 
-	best := CutCoverage{ShortID: self.ShortID, DurationSeconds: self.DurationSeconds, Coverage: attributedCoverage}
-	for _, sib := range sibs {
-		res, err := s.auditor.AuditEvidence(ctx, sib.ID, pcm)
-		if err != nil {
-			s.log.Warn("evidence: reattribute — sibling audit failed",
-				zap.String("detection_id", detectionID.String()),
-				zap.Int32("sibling_short_id", sib.ShortID), zap.Error(err))
-			continue
-		}
-		cand := CutCoverage{ShortID: sib.ShortID, DurationSeconds: sib.DurationSeconds, Coverage: res.Coverage}
-		if chooseByCoverage(best, cand) == cand.ShortID {
-			best = cand
-		}
-	}
-	if best.ShortID == self.ShortID {
-		return false // attributed cut already wins → leave as-is
-	}
-
-	// §18.2.2-v2 co-fire guard. O irmão vencedor pode JÁ ter a tocada própria na
-	// janela: quando um material curto (subset de um spot longo) toca, o spot casa
-	// fraco na região compartilhada e cairia aqui. Reatribuir criaria contagem
-	// dobrada (incidente CLIENTE JULIETT 2026-06-30 — ver
-	// docs/superpowers/specs/2026-06-30-cofire-reattribution-dedup-design.md).
-	// Reusa o classificador do reject-path; no pass-path `self` está APROVADA, então
-	// Skip/Restore retratam `self`.
-	existing, ferr := s.detections.FindSiblingDetectionInWindow(ctx, best.ShortID, stationID, detectedAt, recoverRejWindowSeconds)
-	if ferr != nil {
-		s.log.Warn("evidence: co-fire — winner row lookup failed",
-			zap.String("detection_id", detectionID.String()), zap.Error(ferr))
-		return false
-	}
-	switch decideCofireAction(existing) {
+	switch verdict.Action {
 	case cofireRestoreThenRetractSelf:
 		// v1 deslocou (retraiu) a tocada real do vencedor, que ainda tem evidência
 		// available; restaura o vencedor e retrata a duplicata. NB: as duas escritas

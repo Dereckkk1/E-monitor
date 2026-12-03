@@ -1,6 +1,6 @@
 ---
 status: implementado
-ultima-verificacao: 2026-07-30
+ultima-verificacao: 2026-12-03
 codigo-relacionado:
   - workers/internal/supervisor/disambiguation.go
   - workers/internal/supervisor/dedup_buffer.go
@@ -10,6 +10,9 @@ codigo-relacionado:
   - workers/internal/catalog/detections.go
   - workers/internal/catalog/detection_restore_test.go
   - workers/cmd/backfill-unretract-displaced/main.go
+  - workers/internal/evidence/coverage_redisambig.go
+  - workers/internal/catalog/detections_reaudit.go
+  - workers/cmd/redisambiguate-coverage/main.go
   - migrations/0014_disambiguation.up.sql
   - migrations/0038_detection_audit_coverage.up.sql
   - frontend/src/components/DayDetailModal.jsx
@@ -143,7 +146,8 @@ audit**, corrigindo o row **in-place**:
 ```
 audit §9.9 passa (corte X)
    │
-   ├─ FindCutWithSiblings(masterX) → masters irmãos do MESMO cliente
+   ├─ FindCutWithSiblings(masterX, emissora, instante) → masters irmãos do
+   │     MESMO cliente que PODEM ter tocado ali (ver "Quem é candidato")
    │     (vêm do CATÁLOGO/materials, não dependem de detection row —
    │      um corte suprimido pela v1 é encontrado mesmo assim)
    │
@@ -163,9 +167,35 @@ Um **único row**, corrigido no lugar — sem publish especulativo, sem retraç�
 sem corrida. Se o vencedor não tem campanha viva pra aquela emissora
 (`resolveAttribution` falha) ou se nenhum irmão supera a margem, **não mexe**.
 
+### Quem é candidato (2026-12-03)
+
+Irmão só entra na comparação se **pode ter tocado naquela emissora, naquele dia**: material
+`ready` do mesmo cliente, vinculado (`campaign_materials`) a uma campanha `programada`/`ativa`
+que tem a emissora em `target_stations` e cuja vigência contém o dia da tocada em
+America/Sao_Paulo. É a **mesma regra** que `resolveAttribution` aplica antes de aceitar uma
+reatribuição — as duas ficam em LOCKSTEP (comentário nos dois lados + teste
+`TestDetections_FindCutWithSiblings_SoElegiveisNaEmissoraEData`).
+
+Antes disso a lista trazia todo material pronto do cliente. Um criativo aposentado, igual ao
+corte no ar e com short_id menor, empatava em cobertura, vencia o desempate, não resolvia pra
+campanha nenhuma e a v2 desistia (`winner has no resolvable campaign; leaving as-is`) — deixando
+de pé a decisão errada da v1. Foi o
+[incidente 2026-12-03](../incidents/incident-2026-12-03-retired-twin-blocks-coverage-disambiguation.md):
+61% das tocadas de 15s de uma campanha contadas como 30s, parte delas em dobro.
+
+Um candidato fora dessa regra nunca gerou reatribuição; só podia bloquear. Por isso o filtro não
+remove nenhum resultado que existia — e de quebra reduz os re-audits (17 → 1 ou 2 no cliente do
+incidente).
+
+> **Sintoma pra reconhecer de novo:** linhas do corte longo com `audit_coverage` baixo
+> (≲ 0,25) convivendo com linhas do mesmo corte acima de 0,35, e o log cheio de
+> `winner has no resolvable campaign`. Com a v2 funcionando, linha de corte longo com cobertura
+> baixa não sobrevive.
+
 ### Feature flag — `DISAMBIG_BY_COVERAGE`
 
-Default **`false`**. Com a flag desligada, nada acima roda — supervisor e evidence
+**Ligada em prod** (confirmado em 2026-12-03 pelas linhas reatribuídas). Default no código e no
+compose: **`false`**. Com a flag desligada, nada acima roda — supervisor e evidence
 se comportam exatamente como a v1. Liga-se via env (`cmd/api/main.go`); kill
 switch é flipar a env + restart, sem revert de código. Lida no boot, plumbada só
 pro `evidence.Service` (o supervisor não conhece a v2).
@@ -309,6 +339,29 @@ As 165 históricas **não têm row** → o `cmd/backfill-unretract-displaced` (q
 des-retrata) não alcança; recuperação é `CreateManual` ou re-processo do segmento
 ADTS retido. Webhook corretivo (emitir confirmed/retracted na reatribuição) é
 follow-up separável.
+
+## Reparo do histórico — `redisambiguate-coverage` (2026-12-03)
+
+Quando a arbitragem erra por um período (bug, flag desligada), as tocadas já gravadas não se
+consertam sozinhas. O CLI refaz a arbitragem sobre o **clipe salvo** de cada detecção aprovada e
+automática, com a mesma função de decisão do pass-path vivo (`evaluateByCoverage`) e a mesma
+aplicação (`reattributeByCoverage`): co-fire guard, projeção sincronizada, célula-dia refechada.
+
+```bash
+redisambiguate-coverage --campaign <uuid> --since 2026-12-01            # dry-run (default)
+redisambiguate-coverage --campaign <uuid> --since 2026-12-01 --apply    # escreve
+```
+
+- Dry-run e `--apply` decidem pela **mesma** função; o que o dry-run mostra é o que o apply faz.
+- Exige escopo (`--campaign`/`--material`/`--station`/`--since`/`--until`) ou `--all --yes`.
+- Veiculação lançada à mão nunca entra. Linha sem clipe (rejeitada no audit, expirada pela
+  retenção de 30 dias) não tem como ser reauditada.
+- Ações: `keep`, `reattribute`, `retract_duplicate`, `restore_winner`, `unresolvable`. Sai com
+  código 1 se alguma decisão de mudança não foi escrita (`apply_failed`).
+- Idempotente: rodar de novo sobre o resultado dá `keep`.
+
+Procedimento completo e o que conferir antes do `--apply`: seção "Reparo do histórico" do
+[incidente 2026-12-03](../incidents/incident-2026-12-03-retired-twin-blocks-coverage-disambiguation.md).
 
 ## Como afeta cada subsistema
 

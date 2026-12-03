@@ -375,13 +375,46 @@ func TestDetections_FindCutWithSiblings(t *testing.T) {
 		[]uuid.UUID{a.ID, b.ID, other.ID}); err != nil {
 		t.Fatalf("mark ready: %v", err)
 	}
+	// Siblings must be ELIGIBLE at the station/date of the airing (linked there
+	// to a live campaign) — so every candidate here is linked; what excludes
+	// `pending` and `other` is still readiness and client, respectively.
+	stat, err := NewStations(pool).Create(ctx, CreateStationInput{
+		Name: "Siblings FM", Band: "FM", StreamURL: "http://example.com/siblings/" + uuid.NewString(),
+	})
+	if err != nil {
+		t.Fatalf("station: %v", err)
+	}
+	now := time.Now()
+	var camps []uuid.UUID
+	for _, c := range []struct {
+		client uuid.UUID
+		mats   []uuid.UUID
+	}{{cli.ID, []uuid.UUID{a.ID, b.ID, pending.ID}}, {cli2.ID, []uuid.UUID{other.ID}}} {
+		cmp, err := NewCampaigns(pool).Create(ctx, CreateCampaignInput{
+			Name: "C-siblings", ClientID: c.client,
+			StartDate: now.AddDate(0, 0, -7), EndDate: now.AddDate(0, 0, 30),
+		})
+		if err != nil {
+			t.Fatalf("campaign: %v", err)
+		}
+		camps = append(camps, cmp.ID)
+		for _, m := range c.mats {
+			if _, err := pool.Exec(ctx,
+				`INSERT INTO campaign_materials (campaign_id, material_id, target_stations) VALUES ($1, $2, $3)`,
+				cmp.ID, m, []uuid.UUID{stat.ID}); err != nil {
+				t.Fatalf("link: %v", err)
+			}
+		}
+	}
 	t.Cleanup(func() {
+		pool.Exec(ctx, "DELETE FROM campaigns WHERE id = ANY($1)", camps)
 		pool.Exec(ctx, "DELETE FROM materials WHERE id = ANY($1)", []uuid.UUID{a.ID, b.ID, pending.ID, other.ID})
 		pool.Exec(ctx, "DELETE FROM clients WHERE id = ANY($1)", []uuid.UUID{cli.ID, cli2.ID})
+		pool.Exec(ctx, "DELETE FROM stations WHERE id = $1", stat.ID)
 	})
 
 	dets := NewDetections(pool)
-	self, sibs, err := dets.FindCutWithSiblings(ctx, a.ID)
+	self, sibs, err := dets.FindCutWithSiblings(ctx, a.ID, stat.ID, now)
 	if err != nil {
 		t.Fatalf("FindCutWithSiblings: %v", err)
 	}
@@ -396,7 +429,7 @@ func TestDetections_FindCutWithSiblings(t *testing.T) {
 
 	// A non-material UUID (legacy commercial / unknown) yields no self, no
 	// siblings, and no error — the caller leaves attribution unchanged.
-	self2, sibs2, err := dets.FindCutWithSiblings(ctx, uuid.New())
+	self2, sibs2, err := dets.FindCutWithSiblings(ctx, uuid.New(), stat.ID, now)
 	if err != nil {
 		t.Fatalf("FindCutWithSiblings(random): %v", err)
 	}

@@ -63,7 +63,7 @@ func (s *Service) recoverRejectedByCoverage(ctx context.Context,
 	detectionID uuid.UUID, detectedAt time.Time, stationID, commercialID uuid.UUID,
 	rejectedCoverage float64, pcm []float32) {
 
-	self, sibs, err := s.detections.FindCutWithSiblings(ctx, commercialID)
+	self, sibs, err := s.detections.FindCutWithSiblings(ctx, commercialID, stationID, detectedAt)
 	if err != nil {
 		s.log.Warn("evidence: reject-recovery — sibling lookup failed",
 			zap.String("detection_id", detectionID.String()), zap.Error(err))
