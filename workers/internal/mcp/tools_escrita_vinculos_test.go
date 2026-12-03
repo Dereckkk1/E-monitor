@@ -255,16 +255,21 @@ func TestDesvincularMaterial_RessalvasDasRegras(t *testing.T) {
 	b := novaBancadaTool(t)
 	c := semearVinc(t, b, "ativa")
 	mcptest.Vincular(t, b.ctx, b.pool, c.camp, c.mat, c.e1)
+	// "Vigente" e "terminada" são relativos a HOJE (ressalvasDoDesvinculo compara
+	// o fim da regra com o dia corrente). Com datas fixas este teste tinha prazo de
+	// validade: a regra "vigente" acabava em 2026-11-30 e o teste passou a falhar
+	// em 01/12, derrubando o CI sem nenhuma mudança de código.
+	dia := func(deslocamento int) string { return time.Now().AddDate(0, 0, deslocamento).Format("2006-01-02") }
 	// Regra geral do tipo (vigente) + regra escopada a este material.
-	mcptest.Regra(t, b.ctx, b.pool, c.camp, c.tipo, c.e1, "2026-10-01", "2026-11-30", 127, "08:00", "18:00", 2)
+	mcptest.Regra(t, b.ctx, b.pool, c.camp, c.tipo, c.e1, dia(-30), dia(30), 127, "08:00", "18:00", 2)
 	_, err := catalog.NewDistributionRules(b.pool).Create(b.ctx, catalog.CreateDistributionRuleInput{
 		CampaignID: c.camp, TypeID: c.tipo, StationIDs: []uuid.UUID{c.e1}, MaterialIDs: []uuid.UUID{c.mat}, Name: "Só deste",
-		StartDate: mcptest.Dia("2026-10-01"), EndDate: mcptest.Dia("2026-11-30"), WeekdayMask: 127,
+		StartDate: mcptest.Dia(dia(-30)), EndDate: mcptest.Dia(dia(30)), WeekdayMask: 127,
 		TimeStart: "09:00", TimeEnd: "10:00", PlaysPerDay: 1,
 	})
 	require.NoError(t, err)
 	// Regra já terminada do tipo: não conta.
-	mcptest.Regra(t, b.ctx, b.pool, c.camp, c.tipo, c.e1, "2026-09-01", "2026-09-30", 127, "08:00", "18:00", 2)
+	mcptest.Regra(t, b.ctx, b.pool, c.camp, c.tipo, c.e1, dia(-90), dia(-60), 127, "08:00", "18:00", 2)
 
 	pre := b.preview(t, "desvincular_material", argsVinc(c, nil))
 	r := mustJSON(t, pre["preview"].(map[string]any)["ressalvas"])
