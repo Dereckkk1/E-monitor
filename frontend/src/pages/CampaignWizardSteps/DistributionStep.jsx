@@ -11,7 +11,7 @@ import RuleSidePanel from '../../components/RuleSidePanel'
 import OverridePopover from '../../components/OverridePopover'
 import { useConfirm } from '../../components/ConfirmModal'
 import { tokenize, matchesAllTokens } from '../../utils/search'
-import { parseLocalDate } from '../../utils/dates'
+import { parseLocalDate, isoFromDate, monthFromDate, monthLabel } from '../../utils/dates'
 
 /**
  * Step 4: distribution rules + grid + override.
@@ -41,6 +41,21 @@ export default function DistributionStep({
   const { data: overrides = [] } = useDistributionOverrides(campaignId, fromISO, toISO)
   const { data: summary = [] } = useDailySummary(campaignId, fromISO, toISO)
   const { data: materialTypes = [] } = useMaterialTypes()
+
+  // Competência = o mês do navegador. A lista de regras (e o contador do topo,
+  // como já é o dos overrides) mostra só as regras que valem nesse mês: período
+  // da regra CRUZA o mês, não precisa caber inteiro nele (sugestão #39). O grid
+  // continua usando `rules` inteiro: ele já se limita ao mês pelo daily-summary.
+  // Limites montados em hora local: o toISOString() de fromISO/toISO desloca o
+  // dia em fuso a leste de Greenwich.
+  const monthStartISO = isoFromDate(month)
+  const monthEndISO = isoFromDate(new Date(month.getFullYear(), month.getMonth() + 1, 0))
+  const monthRules = useMemo(
+    () => rules.filter(r =>
+      String(r.start_date).slice(0, 10) <= monthEndISO &&
+      String(r.end_date).slice(0, 10) >= monthStartISO),
+    [rules, monthStartISO, monthEndISO],
+  )
 
   const createRule = useCreateDistributionRule()
   const updateRule = useUpdateDistributionRule()
@@ -435,7 +450,7 @@ export default function DistributionStep({
           </p>
         </div>
         <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
-          {(rules.length > 0 || overrides.length > 0) && (
+          {(monthRules.length > 0 || overrides.length > 0) && (
             <div style={{
               display: 'flex', alignItems: 'center', gap: 8,
               padding: '6px 12px', borderRadius: 'var(--radius-full)',
@@ -443,7 +458,7 @@ export default function DistributionStep({
               fontSize: 11, fontWeight: 600, color: 'var(--c-text-2)',
               fontFamily: 'var(--font-heading)',
             }}>
-              <span><strong style={{ color: 'var(--c-text)' }}>{rules.length}</strong> regra{rules.length !== 1 ? 's' : ''}</span>
+              <span><strong style={{ color: 'var(--c-text)' }}>{monthRules.length}</strong> regra{monthRules.length !== 1 ? 's' : ''}</span>
               <span style={{ color: 'var(--c-text-3)' }}>·</span>
               <span><strong style={{ color: 'var(--c-text)' }}>{overrides.length}</strong> override{overrides.length !== 1 ? 's' : ''}</span>
             </div>
@@ -517,7 +532,9 @@ export default function DistributionStep({
 
       {rules.length > 0 && (
         <RuleList
-          rules={rules}
+          rules={monthRules}
+          totalCount={rules.length}
+          monthName={monthLabel(monthFromDate(month))}
           typeById={typeById}
           stations={allStations}
           campaignStart={campaignStart}
@@ -743,7 +760,9 @@ function stationsSummary(stationIds, stationById) {
 // cada linha mostra a assinatura distintiva (período · dias · faixa · emissoras ·
 // escopo) e, quando a regra tem nome, ele vira o título do "conjunto". A busca
 // filtra por nome, tipo, emissora, período, faixa e dias. Clicar abre o editor.
-function RuleList({ rules, typeById, stations, campaignStart, campaignEnd, onEdit }) {
+// `rules` já chega cortado pela competência; `totalCount` é o da campanha
+// inteira, pra o contador dizer "n de total" quando o mês esconde regras.
+function RuleList({ rules, totalCount, monthName, typeById, stations, campaignStart, campaignEnd, onEdit }) {
   const [query, setQuery] = useState('')
   const stationById = useMemo(() => new Map(stations.map(s => [s.id, s])), [stations])
 
@@ -776,6 +795,7 @@ function RuleList({ rules, typeById, stations, campaignStart, campaignEnd, onEdi
     : enriched.filter(e => matchesAllTokens(e.hay, fields, tokens))
 
   const scrolls = rules.length > 7
+  const partial = tokens.length > 0 || rules.length < totalCount
 
   return (
     <div style={{
@@ -789,15 +809,16 @@ function RuleList({ rules, typeById, stations, campaignStart, campaignEnd, onEdi
         <span style={{
           fontSize: 10, fontWeight: 700, color: 'var(--c-text-3)',
           textTransform: 'uppercase', letterSpacing: '0.06em', fontFamily: 'var(--font-heading)',
+          whiteSpace: 'nowrap',
         }}>
-          Regras
+          Regras em {monthName}
         </span>
         <span style={{
           fontSize: 11, fontWeight: 700, fontFamily: 'var(--font-heading)',
           color: 'var(--c-text-2)', background: 'var(--c-surface)',
           border: '1px solid var(--c-border)', borderRadius: 'var(--radius-full)', padding: '1px 8px',
         }}>
-          {tokens.length ? `${filtered.length} de ${rules.length}` : rules.length}
+          {partial ? `${filtered.length} de ${totalCount}` : totalCount}
         </span>
         <div style={{ flex: 1 }} />
         <div style={{ position: 'relative', width: 240, maxWidth: '48%' }}>
@@ -846,7 +867,14 @@ function RuleList({ rules, typeById, stations, campaignStart, campaignEnd, onEdi
         </div>
       </div>
 
-      {filtered.length === 0 ? (
+      {rules.length === 0 ? (
+        <div style={{ padding: '22px 16px', textAlign: 'center', color: 'var(--c-text-2)', fontSize: 13 }}>
+          Nenhuma regra vale em <strong style={{ color: 'var(--c-text)' }}>{monthName}</strong> —{' '}
+          {totalCount === 1
+            ? 'a regra da campanha está em outro mês.'
+            : `as ${totalCount} regras da campanha estão em outros meses.`}
+        </div>
+      ) : filtered.length === 0 ? (
         <div style={{ padding: '22px 16px', textAlign: 'center', color: 'var(--c-text-2)', fontSize: 13 }}>
           Nenhuma regra corresponde a <strong style={{ color: 'var(--c-text)' }}>“{query}”</strong>.
         </div>

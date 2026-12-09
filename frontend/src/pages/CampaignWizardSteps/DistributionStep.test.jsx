@@ -165,6 +165,63 @@ describe('DistributionStep — filtros', () => {
   })
 })
 
+// Sugestão #39: a lista de regras segue a competência do navegador de mês.
+// Vale a regra cujo período CRUZA o mês (não só a que cabe inteira nele).
+describe('DistributionStep — competência filtra as regras', () => {
+  const REGRA_ABRIL = {
+    ...REGRA_SPOT, id: 'r3', name: 'Conjunto Abril',
+    start_date: '2026-04-01T00:00:00Z', end_date: '2026-04-30T00:00:00Z',
+  }
+  const REGRA_PONTE = {
+    ...REGRA_SPOT, id: 'r4', name: 'Ponte',
+    start_date: '2026-03-25T00:00:00Z', end_date: '2026-04-05T00:00:00Z',
+  }
+  const montarTrimestre = () => montar({ campaignEnd: '2026-05-31' }, {
+    'GET /campaigns/camp-1/distribution-rules': [REGRA_SPOT, REGRA_VINHETA, REGRA_ABRIL, REGRA_PONTE],
+  })
+
+  test('em março a lista mostra só as regras que valem em março, e o contador acompanha', async () => {
+    await montarTrimestre()
+    await screen.findByText('Conjunto Teste')
+    expect(screen.getByText('Ponte')).toBeTruthy()                 // atravessa março → abril
+    expect(screen.queryByText('Conjunto Abril')).toBeNull()
+    expect(screen.getByText('3 de 4')).toBeTruthy()
+    expect(screen.getByText('regras').textContent).toBe('3 regras')
+    expect(screen.getByText(/Regras em março de 2026/i)).toBeTruthy()
+  })
+
+  test('trocar para abril troca a lista', async () => {
+    await montarTrimestre()
+    await screen.findByText('Conjunto Teste')
+    fireEvent.click(screen.getByRole('button', { name: 'Próximo mês' }))
+    expect(await screen.findByText('Conjunto Abril')).toBeTruthy()
+    expect(screen.getByText('Ponte')).toBeTruthy()
+    expect(screen.queryByText('Conjunto Teste')).toBeNull()
+    expect(screen.getByText('2 de 4')).toBeTruthy()
+    expect(screen.getByText('regras').textContent).toBe('2 regras')
+  })
+
+  test('mês sem regra avisa que as regras estão em outros meses', async () => {
+    await montarTrimestre()
+    await screen.findByText('Conjunto Teste')
+    fireEvent.click(screen.getByRole('button', { name: 'Próximo mês' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Próximo mês' }))
+    // o mês vem num <strong>: casa pelo textContent do bloco inteiro
+    const aviso = await screen.findByText((_, el) =>
+      el?.tagName === 'DIV' && el.textContent.startsWith('Nenhuma regra vale em maio de 2026'))
+    expect(aviso.textContent).toBe('Nenhuma regra vale em maio de 2026 — as 4 regras da campanha estão em outros meses.')
+    expect(screen.queryByText('Conjunto Teste')).toBeNull()
+  })
+
+  test('a busca filtra dentro da competência', async () => {
+    await montarTrimestre()
+    await screen.findByText('Conjunto Teste')
+    fireEvent.change(screen.getByLabelText('Filtrar regras'), { target: { value: 'abril' } })
+    expect(screen.getByText('0 de 4')).toBeTruthy()
+    expect(screen.queryByText('Conjunto Abril')).toBeNull()
+  })
+})
+
 describe('DistributionStep — ajuste de células', () => {
   test('+ numa célula com regra única só guarda rascunho; Descartar volta ao valor do servidor', async () => {
     const { chamadas } = await montar()
