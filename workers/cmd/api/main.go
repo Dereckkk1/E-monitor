@@ -726,6 +726,7 @@ func main() {
 		Welcome:               handlers.NewWelcomeHandler(welcomeSvc),
 		PostSale:              handlers.NewPostSaleHandler(postSaleSvc, logger),
 		PostSalePublic:        handlers.NewPostSalePublicHandler(postSaleSvc, logger),
+		PostSaleHub:           handlers.NewPostSaleHubHandler(postSaleSvc, logger),
 		Me:                    handlers.NewMeHandler(usersRepo),
 		Reports:               &handlers.ReportsHandler{Detections: detections, CampaignRepo: campaigns, Pool: pool},
 		Insights:              handlers.NewInsightsHandler(catalog.NewInsights(pool)),

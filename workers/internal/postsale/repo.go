@@ -63,3 +63,35 @@ SELECT s.id, s.name, s.city, s.state, s.band, s.frequency_mhz, s.logo_url,
 	}
 	return out, rows.Err()
 }
+
+// StationPoints devolve as emissoras com a coordenada, para o mapa do hub. Os
+// ids vêm do MESMO StationRows que montou o Checking (ver buildBlockWithSystem):
+// o mapa mostra o universo do período (os ids do StationRows) e não lê a view
+// duas vezes. Uma linha que o admin removeu do Checking continua no mapa e passa
+// a contar em `conforming_count`.
+func (r *Repo) StationPoints(ctx context.Context, ids []uuid.UUID) ([]StationPoint, error) {
+	if len(ids) == 0 {
+		return []StationPoint{}, nil
+	}
+	rows, err := r.pool.Query(ctx, `
+SELECT s.id, s.name, s.city, s.state,
+       s.latitude::float8, s.longitude::float8, s.logo_url
+  FROM stations s
+ WHERE s.id = ANY($1)
+ ORDER BY s.name`, ids)
+	if err != nil {
+		return nil, fmt.Errorf("postsale: station points: %w", err)
+	}
+	defer rows.Close()
+
+	out := []StationPoint{}
+	for rows.Next() {
+		var p StationPoint
+		if err := rows.Scan(&p.StationID, &p.Name, &p.City, &p.State,
+			&p.Lat, &p.Lng, &p.LogoURL); err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}

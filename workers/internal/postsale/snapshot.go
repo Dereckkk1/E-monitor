@@ -164,15 +164,26 @@ func (s *Service) Build(ctx context.Context, in SnapshotInput) (*Payload, error)
 }
 
 func (s *Service) buildBlock(ctx context.Context, clientID uuid.UUID, b BlockInput) (*CampaignBlock, error) {
+	block, _, _, err := s.buildBlockWithSystem(ctx, clientID, b)
+	return block, err
+}
+
+// buildBlockWithSystem é o buildBlock que devolve também os KPIs ANTES dos
+// ajustes do admin — o "sistema: X" do editor do hub (porta /hub/post-sale).
+// Uma chamada só: o número de referência e o número ajustado saem do MESMO
+// cálculo do Insights, nunca de duas horas diferentes. Devolve ainda os ids das
+// emissoras do período (o universo de StationRows), para o mapa do hub sair
+// do MESMO conjunto do Checking, sem uma segunda leitura da view.
+func (s *Service) buildBlockWithSystem(ctx context.Context, clientID uuid.UUID, b BlockInput) (*CampaignBlock, BlockKPIs, []uuid.UUID, error) {
 	meta, err := s.repo.CampaignBrief(ctx, b.CampaignID)
 	if err != nil {
-		return nil, err
+		return nil, BlockKPIs{}, nil, err
 	}
 	if meta.ClientID != clientID {
 		// Última linha de defesa: montar bloco de campanha de outro cliente
 		// vazaria dado entre anunciantes. O handler já valida, mas um bug lá
 		// não pode virar vazamento aqui.
-		return nil, fmt.Errorf("postsale: campanha %s não é do cliente %s", b.CampaignID, clientID)
+		return nil, BlockKPIs{}, nil, fmt.Errorf("postsale: campanha %s não é do cliente %s", b.CampaignID, clientID)
 	}
 
 	ins, err := s.insights.Compute(ctx, catalog.InsightsParams{
@@ -189,14 +200,18 @@ func (s *Service) buildBlock(ctx context.Context, clientID uuid.UUID, b BlockInp
 		Today:      s.today(),
 	})
 	if err != nil {
-		return nil, fmt.Errorf("postsale: insights da campanha %s: %w", b.CampaignID, err)
+		return nil, BlockKPIs{}, nil, fmt.Errorf("postsale: insights da campanha %s: %w", b.CampaignID, err)
 	}
 
 	// O total de emissoras do período é SEMPRE a verdade do banco, mesmo
 	// quando o admin editou a lista: é o que faz o "as outras N" fechar.
 	all, err := s.repo.StationRows(ctx, b.CampaignID, b.From, b.To)
 	if err != nil {
-		return nil, err
+		return nil, BlockKPIs{}, nil, err
+	}
+	ids := make([]uuid.UUID, 0, len(all))
+	for _, r := range all {
+		ids = append(ids, r.StationID)
 	}
 	// Só respeita a lista gravada quando o admin realmente editou. Antes da
 	// 0059 isso era inferido de `rows == nil`, mas o passo 2 do wizard gravava
@@ -233,6 +248,10 @@ func (s *Service) buildBlock(ctx context.Context, clientID uuid.UUID, b BlockInp
 		TargetLabel:        ins.TargetLabel,
 		Consolidated:       ins.Consolidated,
 	}
+	// Cópia ANTES dos ajustes: é o "sistema" que o hub mostra ao lado do campo.
+	// BlockKPIs não tem slice nem mapa — a atribuição é cópia de verdade (o
+	// TargetLabel é ponteiro para a string do Insights, que ninguém muta).
+	system := kpis
 	applyOverrides(&kpis, b.KPIOverrides)
 
 	text := b.CheckingText
@@ -254,7 +273,7 @@ func (s *Service) buildBlock(ctx context.Context, clientID uuid.UUID, b BlockInp
 		ConformingCount: conformingCount(len(all), rows),
 		HasBundle:       b.HasBundle,
 		KPIs:            kpis,
-	}, nil
+	}, system, ids, nil
 }
 
 // applyOverrides deixa o número do admin vencer o do sistema e RECALCULA o CPM

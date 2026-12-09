@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -97,33 +98,56 @@ func assetKey(reportID, campaignID uuid.UUID, name string) string {
 
 // buildCSVs gera os dois CSVs do período do bloco, com a MESMA formatação do
 // botão "Relatórios" — é o pacote reportcsv que garante isso.
+//
+// `b.From`/`b.To` vêm de colunas DATE e chegam como meia-noite UTC; a janela dos
+// CSVs é o DIA CIVIL de São Paulo (saoPauloWindow), a mesma dos KPIs e da porta
+// do hub (PeriodCSV). Corrigido em 2026-11-23 (F-129): antes passava as datas
+// cruas como instantes e perdia o último dia inteiro. Só vale para publicações
+// novas — o .zip já gravado no S3 não é refeito.
 func (s *Service) buildCSVs(ctx context.Context, b BlockRow) (consolidated, detailed []byte, err error) {
-	from, to := b.From, b.To
-	f := catalog.AggregateFilter{CampaignIDs: []uuid.UUID{b.CampaignID}, StartDate: &from, EndDate: &to}
+	start, end := saoPauloWindow(b.From, b.To)
+	consolidated, err = s.consolidatedCSV(ctx, b.CampaignID, start, end)
+	if err != nil {
+		return nil, nil, err
+	}
+	detailed, err = s.detailedCSV(ctx, b.CampaignID, start, end)
+	if err != nil {
+		return nil, nil, err
+	}
+	return consolidated, detailed, nil
+}
+
+// consolidatedCSV é o CSV por material × emissora entre dois INSTANTES.
+func (s *Service) consolidatedCSV(ctx context.Context, campaignID uuid.UUID, from, to time.Time) ([]byte, error) {
+	f := catalog.AggregateFilter{CampaignIDs: []uuid.UUID{campaignID}, StartDate: &from, EndDate: &to}
 	rows, err := s.detections.AggregateByMaterialStation(ctx, f)
 	if err != nil {
-		return nil, nil, fmt.Errorf("postsale: agregado consolidado: %w", err)
+		return nil, fmt.Errorf("postsale: agregado consolidado: %w", err)
 	}
-	suffix, err := s.repo.TargetSuffix(ctx, b.CampaignID)
+	suffix, err := s.repo.TargetSuffix(ctx, campaignID)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-
-	var cbuf, dbuf bytes.Buffer
-	if err := reportcsv.WriteConsolidated(&cbuf, rows, suffix); err != nil {
-		return nil, nil, err
+	var buf bytes.Buffer
+	if err := reportcsv.WriteConsolidated(&buf, rows, suffix); err != nil {
+		return nil, err
 	}
+	return buf.Bytes(), nil
+}
 
+// detailedCSV é o CSV tocada a tocada entre dois INSTANTES.
+func (s *Service) detailedCSV(ctx context.Context, campaignID uuid.UUID, from, to time.Time) ([]byte, error) {
 	pf := catalog.ListPagedFilter{
-		CampaignIDs: []uuid.UUID{b.CampaignID},
+		CampaignIDs: []uuid.UUID{campaignID},
 		StartDate:   &from,
 		EndDate:     &to,
 	}
-	err = reportcsv.WriteDetailed(&dbuf, func(cb func(catalog.DetectionEnriched) error) error {
+	var buf bytes.Buffer
+	err := reportcsv.WriteDetailed(&buf, func(cb func(catalog.DetectionEnriched) error) error {
 		return s.detections.IterateForExport(ctx, pf, cb)
 	})
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	return cbuf.Bytes(), dbuf.Bytes(), nil
+	return buf.Bytes(), nil
 }

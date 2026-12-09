@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
@@ -58,6 +59,8 @@ func routerComHub(t *testing.T) http.Handler {
 		Stations:          &handlers.StationsHandler{},
 		MaterialTypes:     &handlers.MaterialTypesHandler{},
 		Reports:           &handlers.ReportsHandler{},
+		// O pós-venda do hub (spec do hub 2026-11-23 §5).
+		PostSaleHub: &handlers.PostSaleHubHandler{},
 	})
 }
 
@@ -157,6 +160,9 @@ func caminhosDeLeitura(id string) []string {
 		"/v1/internal/hub/detections?campaign_id=" + id,
 		"/v1/internal/hub/detections/" + id + "/evidence",
 		"/v1/internal/hub/reports/campaigns/" + id + "/consolidated.csv",
+		// as do pós-venda (o POST do bloco tem teste próprio abaixo)
+		"/v1/internal/hub/post-sale/consolidated.csv?campaign_id=" + id + "&from=2026-10-01&to=2026-10-31",
+		"/v1/internal/hub/post-sale/detailed.csv?campaign_id=" + id + "&from=2026-10-01&to=2026-10-31",
 	}
 }
 
@@ -200,6 +206,10 @@ func TestRotasHub_AsRotasDeLeituraEstaoRegistradas(t *testing.T) {
 		"GET /v1/internal/hub/detections",
 		"GET /v1/internal/hub/detections/{id}/evidence",
 		"GET /v1/internal/hub/reports/campaigns/{id}/consolidated.csv",
+		// as três do pós-venda do hub
+		"POST /v1/internal/hub/post-sale/block",
+		"GET /v1/internal/hub/post-sale/consolidated.csv",
+		"GET /v1/internal/hub/post-sale/detailed.csv",
 	}
 	for _, e := range esperadas {
 		require.True(t, registradas[e], "rota não registrada no grupo /hub: %s", e)
@@ -241,4 +251,49 @@ func TestRotasHub_OInsightsForcaOClienteDoEscopo(t *testing.T) {
 	require.Equal(t, http.StatusBadRequest, rec.Code)
 	require.Contains(t, rec.Body.String(), "campaigns required")
 	require.NotContains(t, rec.Body.String(), "client_id required")
+}
+
+// O bloco do pós-venda é o único POST do grupo — o `pede` só faz GET, e um GET
+// num POST passaria pelo middleware do mesmo jeito, medindo a coisa errada.
+func TestRotasHub_OBlocoDoPosVendaExigeChaveEClienteLigado(t *testing.T) {
+	h := routerComHub(t)
+	casos := []struct {
+		chave, cliente string
+		want           int
+	}{
+		{"", "hub-ok", http.StatusUnauthorized},
+		{"chave-boa", "hub-alheio", http.StatusForbidden},
+		{"chave-boa", "", http.StatusBadRequest},
+	}
+	for _, c := range casos {
+		r := httptest.NewRequest(http.MethodPost, "/v1/internal/hub/post-sale/block", strings.NewReader(`{}`))
+		if c.chave != "" {
+			r.Header.Set("X-Hub-Platform-Key", c.chave)
+		}
+		if c.cliente != "" {
+			r.Header.Set("X-Hub-Client-Id", c.cliente)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, r)
+		require.Equal(t, c.want, rec.Code, "chave=%q cliente=%q", c.chave, c.cliente)
+	}
+}
+
+// Chave e cliente certos: o 400 abaixo é do HANDLER (campaign_id inválido), e
+// só chega lá se as claims que o middleware injeta alcançam o hubScopeClient.
+// Com claims faltando seria 403 — por isso o corpo é parte da prova.
+func TestRotasHub_AsClaimsDoMiddlewareChegamAoHandlerDoPosVenda(t *testing.T) {
+	h := routerComHub(t)
+
+	r := httptest.NewRequest(http.MethodPost, "/v1/internal/hub/post-sale/block", strings.NewReader(`{}`))
+	r.Header.Set("X-Hub-Platform-Key", "chave-boa")
+	r.Header.Set("X-Hub-Client-Id", "hub-ok")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, r)
+	require.Equal(t, http.StatusBadRequest, rec.Code)
+	require.Contains(t, rec.Body.String(), "invalid campaign_id")
+
+	rec = pede(t, h, "/v1/internal/hub/post-sale/detailed.csv?campaign_id=x&from=2026-10-01&to=2026-10-31", "chave-boa", "hub-ok")
+	require.Equal(t, http.StatusBadRequest, rec.Code)
+	require.Contains(t, rec.Body.String(), "invalid campaign_id")
 }

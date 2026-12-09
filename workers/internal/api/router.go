@@ -54,6 +54,9 @@ type Deps struct {
 	Welcome               *handlers.WelcomeHandler
 	PostSale              *handlers.PostSaleHandler
 	PostSalePublic        *handlers.PostSalePublicHandler
+	// PostSaleHub: a porta do pós-venda unificado do hub (spec do hub
+	// 2026-11-23 §5). nil = as três rotas /hub/post-sale/* não existem.
+	PostSaleHub           *handlers.PostSaleHubHandler
 	Me                    *handlers.MeHandler
 	Reports               *handlers.ReportsHandler
 	Notifications         *handlers.NotificationsHandler
@@ -288,9 +291,25 @@ func NewRouter(d Deps) http.Handler {
 				}
 				if d.Reports != nil {
 					// O CSV consolidado que o CLIENTE já recebe hoje pela
-					// /detections com JWT. O CSV detalhado (/detections/export)
-					// continua admin-only e fora daqui.
+					// /detections com JWT. O /detections/export continua
+					// admin-only e fora daqui; o detalhado do pós-venda
+					// (post-sale/detailed.csv, abaixo) é outra rota, no escopo do
+					// cliente da chave.
 					r.Get("/reports/campaigns/{id}/consolidated.csv", d.Reports.Consolidated)
+				}
+
+				// ——— Pós-venda do hub (spec do hub 2026-11-23 §5) ———
+				//
+				// O documento unificado (rádio + OOH) mora no hub; o número de
+				// rádio continua sendo daqui. O POST leva os ajustes do
+				// rascunho do hub e devolve o bloco com o MESMO buildBlock —
+				// não grava nada. Os CSVs usam a janela de São Paulo
+				// (PeriodCSV), a mesma janela do .zip do pós-venda daqui
+				// (corrigida em 2026-11-23, F-129).
+				if d.PostSaleHub != nil {
+					r.Post("/post-sale/block", d.PostSaleHub.Block)
+					r.Get("/post-sale/consolidated.csv", d.PostSaleHub.ConsolidatedCSV)
+					r.Get("/post-sale/detailed.csv", d.PostSaleHub.DetailedCSV)
 				}
 			})
 		}
