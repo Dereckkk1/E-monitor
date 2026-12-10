@@ -103,8 +103,10 @@ func (s *Servico) CriarCliente(ctx context.Context, in catalog.CreateClientInput
 // parcial lê o cliente e remonta a entrada). Valida o nome e o rótulo do
 // público-alvo e confere o CNPJ SÓ QUANDO OS 14 DÍGITOS MUDAM — duplicata que já
 // existe (A e B com os mesmos 14 dígitos) não pode travar a edição de B. `hub_id`
-// não entra (nenhuma rota o grava). NÃO avisa o hub: a edição de cliente nunca
-// avisou. nao_encontrado se o cliente não existe.
+// não entra (nenhuma rota o grava). Avisa o hub (`cliente.upsert`, fora do
+// caminho da resposta, MESMO payload da criação) — desde 2026-12-10 (spec do hub
+// de sincronização de usuários): antes só a criação avisava, e uma edição de
+// nome/CNPJ/contato nunca chegava lá. nao_encontrado se o cliente não existe.
 func (s *Servico) EditarCliente(ctx context.Context, id uuid.UUID, in catalog.UpdateClientInput) (*catalog.Client, error) {
 	if in.Name == "" {
 		return nil, entradaInvalida("name is required")
@@ -131,6 +133,7 @@ func (s *Servico) EditarCliente(ctx context.Context, id uuid.UUID, in catalog.Up
 		}
 		return nil, err
 	}
+	s.avisarHubDoCliente(out)
 	return out, nil
 }
 
@@ -149,7 +152,7 @@ func (s *Servico) EditarCliente(ctx context.Context, id uuid.UUID, in catalog.Up
 // Evento perdido é cliente que nunca chega ao hub, e não há nada em tela nenhuma
 // dizendo que falta alguém. Quem conserta isso é o retrato periódico do §5 do
 // desenho, que não está construído. Até lá, isto é atraso invisível, não erro
-// visível. (A edição de cliente NÃO avisa o hub — como a rota nunca avisou.)
+// visível.
 func (s *Servico) avisarHubDoCliente(c *catalog.Client) {
 	if !s.hubConfigurado() || c == nil {
 		return

@@ -170,7 +170,9 @@ func TestEditarCliente_SubstituiOsCamposEApagaORotuloEmBranco(t *testing.T) {
 	require.Equal(t, "Depois", out.Name)
 	require.Equal(t, "Jovens", *out.TargetLabel)
 	require.Nil(t, out.CNPJ, "a edição substitui os campos: o CNPJ não enviado foi limpo")
-	require.Empty(t, hf.Eventos(), "a edição de cliente NÃO avisa o hub (a rota nunca avisou)")
+	// Desde 2026-12-10 a edição AVISA o hub (cliente.upsert), com o formato da criação.
+	ev := hf.EventosDoTipo("cliente.upsert")
+	require.Len(t, ev, 1, "a edição de cliente avisa o hub")
 }
 
 func TestEditarCliente_RecusasComOsTextosDaRotaENaoEncontrado(t *testing.T) {

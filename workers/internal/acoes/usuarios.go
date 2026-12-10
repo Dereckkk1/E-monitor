@@ -109,6 +109,9 @@ type EntradaUsuario struct {
 	Ator *uuid.UUID
 	// Preferências de email; nil = default da coluna.
 	RecebeAlertas, RecebePosVenda *bool
+	// HubID vincula a conta ao E-Hub já na criação. Só o receptor do hub
+	// (`user.upsert`) preenche; nil em todo cadastro de tela e de MCP.
+	HubID *string
 }
 
 func papelDoBanco(api string) (string, bool) {
@@ -231,6 +234,7 @@ func (s *Servico) CriarUsuario(ctx context.Context, in EntradaUsuario) (*users.U
 		Phone:                 in.Telefone,
 		ReceiveAlertEmails:    in.RecebeAlertas,
 		ReceivePostSaleEmails: in.RecebePosVenda,
+		HubID:                 in.HubID,
 	})
 	if err != nil {
 		return nil, nil, traduzErroUsuario(err)
@@ -260,6 +264,10 @@ func (s *Servico) CriarUsuario(ctx context.Context, in EntradaUsuario) (*users.U
 			u = rel
 		}
 	}
+
+	// O usuário e a carteira estão gravados: avisa o hub (só viewer, e nunca
+	// quando a criação veio do receptor do hub — ver ComSemEco).
+	s.avisarHubDoUsuario(ctx, nil, u)
 
 	if !in.EnviarBoasVindas {
 		return u, nil, nil
@@ -386,5 +394,6 @@ func (s *Servico) EditarUsuario(ctx context.Context, id uuid.UUID, in EdicaoUsua
 			return nil, err
 		}
 	}
+	s.avisarHubDoUsuario(ctx, atual, u)
 	return u, nil
 }

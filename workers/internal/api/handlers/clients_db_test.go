@@ -160,7 +160,7 @@ func TestClienteHTTP_Create_409NaoGravaNemAvisaOHub(t *testing.T) {
 	require.Zero(t, n)
 }
 
-func TestClienteHTTP_Update_200SubstituiOsCamposENaoAvisaOHub(t *testing.T) {
+func TestClienteHTTP_Update_200SubstituiOsCamposEAvisaOHub(t *testing.T) {
 	ctx, pool := poolHubCode(t)
 	hb, emitiu := hubFalsoParaCodigo(t, http.StatusOK, `{}`)
 	id := clienteComCNPJ(t, ctx, pool, "Antes", cnpjDeTeste())
@@ -177,7 +177,14 @@ func TestClienteHTTP_Update_200SubstituiOsCamposENaoAvisaOHub(t *testing.T) {
 	require.Equal(t, "Depois", nome)
 	require.Equal(t, "Jovens", *rotulo)
 	require.Nil(t, cnpj, "PUT substitui os campos: o CNPJ não enviado foi limpo")
-	semEvento(t, emitiu) // a edição de cliente NÃO avisa o hub
+	// Desde 2026-12-10 a edição de cliente AVISA o hub (cliente.upsert), com o mesmo
+	// formato da criação (spec do hub de sincronização de usuários).
+	env := esperaEvento(t, emitiu)
+	require.Equal(t, "cliente.upsert", env["tipo"])
+	dados, _ := env["dados"].(map[string]any)
+	require.Equal(t, id.String(), dados["idNaPlataforma"])
+	require.Equal(t, "Depois", dados["nome"])
+	require.Equal(t, "Uberaba", dados["cidade"])
 }
 
 func TestClienteHTTP_Update_404Recusas400(t *testing.T) {

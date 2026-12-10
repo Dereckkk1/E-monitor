@@ -85,10 +85,15 @@ func TestHubUsers_NaoDevolveAutorizacao(t *testing.T) {
 	// `client_id` nem permissões. Isso é do E-monitor e o hub nunca toca (D9).
 	// Uma listagem generosa viraria, com o tempo, uma API de exportação de base
 	// que ninguém decidiu criar.
+	//
+	// ⚠️ A D9 foi REABERTA em 2026-12-10 (spec do hub de sincronização de
+	// usuários): `role` e `client_ids` agora SÃO devolvidos (o teste novo cobre).
+	// O que continua fora é segredo e o principal solto (`client_id`).
 	corpo := rec.Body.String()
-	require.NotContains(t, corpo, "client_id")
+	require.NotContains(t, corpo, `"client_id"`)
 	require.NotContains(t, corpo, "clientId")
 	require.NotContains(t, corpo, "password")
+	require.NotContains(t, corpo, "hash")
 }
 
 func TestHubUsers_IgnoraApagados(t *testing.T) {

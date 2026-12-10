@@ -13,6 +13,7 @@ import (
 
 	"radiocheck/internal/acoes"
 	"radiocheck/internal/auth"
+	"radiocheck/internal/hub"
 	"radiocheck/internal/users"
 	"radiocheck/internal/welcome"
 )
@@ -32,6 +33,10 @@ type UsersHandler struct {
 	// Pode ser nil/desabilitado (sem WELCOME_ENC_KEY): nesse caso a criação do
 	// usuário segue normal e a resposta traz welcome.email_status='unavailable'.
 	welcomeSvc *welcome.Service
+	// Hub é o cliente do hub, para o aviso `usuario.upsert`/`usuario.desativar`
+	// das ações de usuário. nil = não avisa. Campo, e não parâmetro do
+	// construtor, para não mexer em quem já o chama.
+	Hub *hub.Client
 }
 
 func NewUsersHandler(repo *users.Repo, welcomeSvc *welcome.Service) *UsersHandler {
@@ -220,7 +225,13 @@ func escreveRecusaUsuario(w http.ResponseWriter, err error) bool {
 // servico monta as ações de usuário sobre os colaboradores deste handler. A
 // regra de negócio mora em internal/acoes: o MCP chama as mesmas funções.
 func (h *UsersHandler) servico() *acoes.Servico {
-	return &acoes.Servico{Usuarios: h.repo, BoasVindas: acoes.BoasVindasDoServico(h.welcomeSvc)}
+	s := &acoes.Servico{Usuarios: h.repo, BoasVindas: acoes.BoasVindasDoServico(h.welcomeSvc)}
+	// O hub só entra quando existe (um *hub.Client nil dentro da interface
+	// passaria no `!= nil` e daria panic).
+	if h.Hub != nil {
+		s.Hub = h.Hub
+	}
+	return s
 }
 
 func (h *UsersHandler) Create(w http.ResponseWriter, r *http.Request) {
@@ -376,7 +387,7 @@ func (h *UsersHandler) Delete(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "cannot_delete_self", http.StatusBadRequest)
 		return
 	}
-	if err := h.repo.SoftDelete(r.Context(), id); err != nil {
+	if err := h.servico().ApagarUsuario(r.Context(), id); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			// Idempotente: já deletado ou não existe → 204.
 			w.WriteHeader(http.StatusNoContent)

@@ -216,7 +216,9 @@ func algumCampoDoHub(chaves []string) bool {
 	return false
 }
 
-const ressalvaHubNaoAvisado = "A edição de cliente não avisa o hub: o cadastro dele lá não muda sozinho."
+// Desde 2026-12-10 a edição de cliente também manda cliente.upsert ao hub (spec do hub
+// de sincronização de usuários), em segundo plano e sem reenvio.
+const ressalvaHubAvisoEmSegundoPlano = "O aviso ao hub (cliente.upsert) segue em segundo plano; se o hub estiver fora do ar o cadastro dele lá fica sem a edição e não há reenvio."
 
 // ── criar_cliente ───────────────────────────────────────────────────────
 
@@ -371,8 +373,8 @@ func escritaEditarCliente(cfg ConfigServidor) Escrita[entradaEditarCliente] {
 	return Escrita[entradaEditarCliente]{
 		Nome: "editar_cliente",
 		Descricao: "Edita o cadastro de um cliente: só os campos enviados mudam (nome, cnpj, cidade, uf, contato_nome, contato_email, " +
-			"telefone, rotulo_target); texto vazio apaga um campo opcional. A armadilha: a edição NÃO avisa o hub — o cadastro dele lá " +
-			"não muda sozinho — e o CNPJ não pode repetir o de outro cliente (o preview recusa e diz qual). Não mexe em usuários, " +
+			"telefone, rotulo_target); texto vazio apaga um campo opcional. Se o hub estiver configurado, a edição é enviada a ele em segundo " +
+			"plano (cliente.upsert, sem reenvio se falhar), e o CNPJ não pode repetir o de outro cliente (o preview recusa e diz qual). Não mexe em usuários, " +
 			"campanhas, materiais, logo nem na ponte com o hub. Nunca invente o cliente_id nem dados do cliente: pergunte. " +
 			"Mostre o preview e espere a pessoa aprovar antes de confirmar.",
 		Nivel: Confirma,
@@ -390,8 +392,8 @@ func escritaEditarCliente(cfg ConfigServidor) Escrita[entradaEditarCliente] {
 			}
 			pv := previa{Resumo: fmt.Sprintf("Editar o cadastro do cliente %q", pl.atual.Name), Mudancas: pl.mudancas,
 				Efeitos: []string{"Só o cadastro muda: campanhas, materiais e usuários do cliente seguem como estão."}}
-			if algumCampoDoHub(pl.chaves) {
-				pv.Efeitos = append(pv.Efeitos, "O hub não é avisado da edição: o cadastro do cliente lá não muda sozinho.")
+			if algumCampoDoHub(pl.chaves) && E.Acoes.Hub != nil && E.Acoes.Hub.Configured() {
+				pv.Efeitos = append(pv.Efeitos, "O hub é avisado da edição (cliente.upsert) em segundo plano, sem reenvio se falhar.")
 			}
 			return pv, nil
 		},
@@ -409,8 +411,8 @@ func escritaEditarCliente(cfg ConfigServidor) Escrita[entradaEditarCliente] {
 				return feito{}, err
 			}
 			f := feito{Resultado: saida, Recurso: "client", RecursoID: &c.ID}
-			if algumCampoDoHub(pl.chaves) {
-				f.Ressalvas = []string{ressalvaHubNaoAvisado}
+			if algumCampoDoHub(pl.chaves) && E.Acoes.Hub != nil && E.Acoes.Hub.Configured() {
+				f.Ressalvas = []string{ressalvaHubAvisoEmSegundoPlano}
 			}
 			return f, nil
 		},

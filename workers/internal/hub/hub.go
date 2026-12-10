@@ -238,6 +238,45 @@ type ClienteUpsert struct {
 	UF              *string `json:"uf,omitempty"`
 }
 
+// UsuarioUpsert é o `dados` do evento `usuario.upsert` — spec do hub
+// 2026-12-10-sync-usuarios-hub-emonitor, seção "E-monitor → hub".
+//
+// `Usuario.HubID` e `Usuario.Telefone` SEMPRE viajam (nulos quando não há): o
+// contrato escreve `hubId|null` e `telefone|null`, e o hub lê "chave presente
+// com null" como "não tem", não como "não falei". Por isso não têm `omitempty`.
+type UsuarioUpsert struct {
+	EventID   string       `json:"eventId"`
+	EmitidoEm string       `json:"emitidoEm"`
+	Usuario   UsuarioDados `json:"usuario"`
+}
+
+// UsuarioDados é o usuário dentro do `usuario.upsert`.
+type UsuarioDados struct {
+	ID           string   `json:"id"`
+	HubID        *string  `json:"hubId"`
+	Email        string   `json:"email"`
+	Nome         string   `json:"nome"`
+	Telefone     *string  `json:"telefone"`
+	Ativo        bool     `json:"ativo"`
+	Papel        string   `json:"papel"`
+	Clientes     []string `json:"clientes"`
+	AtualizadoEm string   `json:"atualizadoEm"`
+}
+
+// UsuarioDesativar é o `dados` do evento `usuario.desativar`.
+type UsuarioDesativar struct {
+	EventID   string                `json:"eventId"`
+	EmitidoEm string                `json:"emitidoEm"`
+	Usuario   UsuarioDesativarDados `json:"usuario"`
+}
+
+// UsuarioDesativarDados é o usuário dentro do `usuario.desativar`.
+type UsuarioDesativarDados struct {
+	ID    string  `json:"id"`
+	HubID *string `json:"hubId"`
+	Email string  `json:"email"`
+}
+
 // CampanhaUpsert são os DOIS ids que a porta do hub lê. Só ids, de propósito:
 // o hub busca nome, datas e status em `GET /v1/internal/hub/campaigns/{id}`,
 // com a chave que ele já tem.

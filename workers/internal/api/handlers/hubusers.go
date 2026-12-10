@@ -4,6 +4,9 @@ import (
 	"encoding/json"
 	"net/http"
 	"strconv"
+	"time"
+
+	"radiocheck/internal/acoes"
 )
 
 // ListUsers atende `GET /v1/internal/hub/users` — a listagem que o hub pagina
@@ -21,12 +24,20 @@ import (
 // dado pessoal (nome, e-mail, situação) e por isso não fica atrás de nada mais
 // fraco que a porta que já existe.
 //
-// # O escopo é deliberadamente estreito
+// # O escopo
 //
-// Devolve apenas o que o §9.6 compara: identidade e vínculo. NÃO devolve
-// `client_id`, permissões nem qualquer coisa de autorização — isso é do
-// E-monitor e o hub nunca toca (decisão D9). Uma listagem generosa aqui viraria,
-// com o tempo, uma API de exportação de base que ninguém decidiu criar.
+// Devolve o que a reconciliação compara: identidade, vínculo, papel, carteira e
+// o relógio (`updated_at`) da regra da última alteração.
+//
+// ⚠️ A decisão D9 ("o hub nunca vê a carteira do E-monitor") foi REABERTA em
+// 2026-12-10, spec do hub 2026-12-10-sync-usuarios-hub-emonitor: os dois lados
+// passaram a sincronizar usuários e carteira, e a reconciliação diária do hub
+// precisa da carteira daqui para criar/ligar o que o evento perdeu. Entram
+// `role`, `client_ids` (ids do E-MONITOR, na ordem canônica da carteira),
+// `updated_at` (ISO, ms, UTC) e `hub_id`. O que já existia (`externalId`,
+// `hubUserId`, ...) continua, para o hub antigo não quebrar. Continua sem senha,
+// sem token e sem permissão além do papel — uma listagem generosa viraria, com o
+// tempo, uma API de exportação de base que ninguém decidiu criar.
 func (h *HubSyncHandler) ListUsers(w http.ResponseWriter, r *http.Request) {
 	if h.hub == nil || !h.hub.ChaveConfere(r.Header.Get("X-Hub-Platform-Key")) {
 		http.Error(w, "invalid_platform_key", http.StatusUnauthorized)
@@ -45,7 +56,9 @@ func (h *HubSyncHandler) ListUsers(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	sql := `SELECT id, email, name, is_active, hub_id, role
+	sql := `SELECT id, email, name, is_active, hub_id, role, updated_at,
+	               COALESCE((SELECT array_agg(uc.client_id::text ORDER BY uc.created_at, uc.client_id)
+	                         FROM user_clients uc WHERE uc.user_id = users.id), '{}')
 	          FROM users
 	         WHERE deleted_at IS NULL`
 	args := []any{}
@@ -69,14 +82,23 @@ func (h *HubSyncHandler) ListUsers(w http.ResponseWriter, r *http.Request) {
 		Active     bool    `json:"active"`
 		HubUserID  *string `json:"hubUserId"`
 		Role       string  `json:"role"`
+		// Os quatro do contrato de 2026-12-10 (snake_case, como a spec os nomeia).
+		// `hub_id` repete `hubUserId`: o antigo fica para quem já o lê.
+		HubID     *string  `json:"hub_id"`
+		ClientIDs []string `json:"client_ids"`
+		UpdatedAt string   `json:"updated_at"`
 	}
 	out := make([]linha, 0, limite)
 	for rows.Next() {
 		var l linha
-		if err := rows.Scan(&l.ExternalID, &l.Email, &l.Name, &l.Active, &l.HubUserID, &l.Role); err != nil {
+		var atualizado time.Time
+		if err := rows.Scan(&l.ExternalID, &l.Email, &l.Name, &l.Active, &l.HubUserID, &l.Role,
+			&atualizado, &l.ClientIDs); err != nil {
 			http.Error(w, "internal error", http.StatusInternalServerError)
 			return
 		}
+		l.HubID = l.HubUserID
+		l.UpdatedAt = atualizado.UTC().Format(acoes.FormatoISO)
 		out = append(out, l)
 	}
 	if rows.Err() != nil {

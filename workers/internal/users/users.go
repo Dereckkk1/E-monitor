@@ -48,6 +48,9 @@ type User struct {
 	LastLoginAt           *time.Time `json:"last_login_at,omitempty"`
 	CreatedAt             time.Time  `json:"created_at"`
 	UpdatedAt             time.Time  `json:"updated_at"`
+	// HubID é o vínculo com o E-Hub (nil = conta local sem vínculo). Fora do JSON
+	// de propósito: nenhuma tela o mostra, e ele só serve à emissão para o hub.
+	HubID *string `json:"-"`
 }
 
 // Repo wraps a pgxpool.Pool and exposes CRUD operations for the users table.
@@ -65,14 +68,15 @@ const userColumns = `id, email, username, password_hash, role, client_id, name, 
                      is_active, receive_alert_emails, receive_post_sale_emails,
                      deleted_at, last_login_at, created_at, updated_at,
                      COALESCE((SELECT array_agg(uc.client_id ORDER BY uc.created_at, uc.client_id)
-                               FROM user_clients uc WHERE uc.user_id = users.id), '{}')`
+                               FROM user_clients uc WHERE uc.user_id = users.id), '{}'),
+                     hub_id`
 
 func scanUser(row pgx.Row) (*User, error) {
 	var u User
 	err := row.Scan(&u.ID, &u.Email, &u.Username, &u.PasswordHash, &u.Role, &u.ClientID,
 		&u.Name, &u.Phone, &u.IsActive, &u.ReceiveAlertEmails, &u.ReceivePostSaleEmails,
 		&u.DeletedAt, &u.LastLoginAt,
-		&u.CreatedAt, &u.UpdatedAt, &u.ClientIDs)
+		&u.CreatedAt, &u.UpdatedAt, &u.ClientIDs, &u.HubID)
 	if err != nil {
 		return nil, err
 	}
@@ -170,7 +174,17 @@ func (r *Repo) GetByHubID(ctx context.Context, hubID string) (*User, error) {
 // outra pessoa no hub.
 func (r *Repo) SetHubID(ctx context.Context, id uuid.UUID, hubID string) error {
 	_, err := r.pool.Exec(ctx,
-		`UPDATE users SET hub_id = $2, updated_at = NOW() WHERE id = $1`, id, hubID)
+		`UPDATE users SET hub_id = $2 WHERE id = $1`, id, hubID)
+	return err
+}
+
+// SetUpdatedAt grava `updated_at` com o instante dado. Existe para o receptor
+// do hub: o Update e o SetClients carimbam NOW(), e uma conta que acabou de
+// espelhar o evento do hub NÃO pode parecer "mais nova" que ele — senão o evento
+// seguinte (de um instante entre os dois) seria descartado pela regra da última
+// alteração. Não toca em mais nada.
+func (r *Repo) SetUpdatedAt(ctx context.Context, id uuid.UUID, t time.Time) error {
+	_, err := r.pool.Exec(ctx, `UPDATE users SET updated_at = $2 WHERE id = $1`, id, t)
 	return err
 }
 
@@ -362,7 +376,7 @@ func (r *Repo) SetClients(ctx context.Context, userID uuid.UUID, ids []uuid.UUID
 // SetPassword troca o hash de senha.
 func (r *Repo) SetPassword(ctx context.Context, id uuid.UUID, newHash string) error {
 	tag, err := r.pool.Exec(ctx,
-		`UPDATE users SET password_hash = $1, updated_at = NOW() WHERE id = $2`,
+		`UPDATE users SET password_hash = $1 WHERE id = $2`,
 		newHash, id)
 	if err != nil {
 		return err

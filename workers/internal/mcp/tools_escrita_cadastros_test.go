@@ -246,8 +246,12 @@ func TestEditarCliente_ParcialPreviewNaoEscreveEConfirmarGrava(t *testing.T) {
 	esperado.Cidade, esperado.Rotulo = "Uberlândia", ""
 	require.Equal(t, esperado, depois, "o resto fica — inclusive logo e CEP, que o MCP nem expõe")
 	require.Equal(t, "Uberlândia", out["resultado"].(map[string]any)["cliente"].(map[string]any)["cidade"])
-	require.Empty(t, b.hub.Eventos(), "a edição de cliente não avisa o hub")
-	require.NotEmpty(t, out["ressalvas"], "avisa que o hub não foi avisado")
+	// Desde 2026-12-10 a edição TAMBÉM avisa o hub (cliente.upsert), com o mesmo payload da criação.
+	ev := b.hub.EventosDoTipo("cliente.upsert")
+	require.Len(t, ev, 1)
+	require.Equal(t, id.String(), dadosDoEvento(t, ev[0].Dados)["idNaPlataforma"])
+	require.Equal(t, "Uberlândia", dadosDoEvento(t, ev[0].Dados)["cidade"])
+	require.NotEmpty(t, out["ressalvas"], "o aviso ao hub é em segundo plano e sem reenvio")
 	b.exigeAuditoria(t, "mcp.escrita.editar_cliente", "client", &id)
 }
 

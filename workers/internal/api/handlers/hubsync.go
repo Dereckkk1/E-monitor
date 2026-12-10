@@ -57,6 +57,12 @@ type syncResposta struct {
 	// quando não há usuário local — e isso não é erro: o provisionamento é JIT,
 	// a pessoa pode simplesmente ainda não ter clicado no card.
 	ExternalID *string `json:"externalId"`
+	// Só o `user.upsert` preenche os três abaixo (omitidos nos outros eventos):
+	// Acao é criado | atualizado | ignorado; Motivo diz por que foi ignorado;
+	// ClientesIgnorados conta os hubClientId da carteira que não existem aqui.
+	Acao              string `json:"acao,omitempty"`
+	Motivo            string `json:"motivo,omitempty"`
+	ClientesIgnorados *int   `json:"clientesIgnorados,omitempty"`
 }
 
 func (h *HubSyncHandler) responde(w http.ResponseWriter, externalID *string) {
@@ -267,79 +273,9 @@ func (h *HubSyncHandler) upsertCliente(w http.ResponseWriter, r *http.Request, e
 }
 
 // ── user.upsert ─────────────────────────────────────────────────────────────
-
-type dadosUsuario struct {
-	HubUserID string  `json:"hubUserId"`
-	Email     string  `json:"email"`
-	Name      *string `json:"name"`
-	Phone     *string `json:"phone"`
-	Active    *bool   `json:"active"`
-}
-
-// upsertUsuario atualiza a identidade de quem JÁ existe aqui, e vincula quem
-// existe pelo e-mail. **Não cria conta nova.**
 //
-// Essa é a única decisão desta fatia que diverge da leitura literal do §9.3
-// ("criar/atualizar"), e ela é conservadora de propósito:
-//
-//   - A conta na plataforma nasce no PRIMEIRO CLIQUE (JIT), e isso não é detalhe
-//     de implementação — é o modelo mental que o RFC §8.1 e o handoff descrevem.
-//     O `criarPorJit` já cria com este mesmo payload, no momento em que a pessoa
-//     de fato aparece.
-//   - Criar aqui povoaria o `users` do E-monitor com dezenas de contas de gente
-//     que talvez nunca clique. As telas de operação listam usuários.
-//   - Acrescentar a criação depois é uma linha. Apagar contas criadas por engano
-//     em produção não é.
-//
-// O casamento por e-mail EXISTE e é o que evita a duplicata que a §9.5 chama de
-// pior caso: alguém que já tem conta local ganha o `hub_id` em vez de uma segunda
-// conta. É a mesma escada do `acharOuCriar`, sem o degrau de criação.
-func (h *HubSyncHandler) upsertUsuario(w http.ResponseWriter, r *http.Request, env syncEnvelope) {
-	var d dadosUsuario
-	if err := json.Unmarshal(env.Data, &d); err != nil || d.HubUserID == "" {
-		http.Error(w, "missing_hub_user_id", http.StatusBadRequest)
-		return
-	}
-	ativo := d.Active == nil || *d.Active
-
-	// 1) Já vinculado.
-	var id string
-	err := h.db.QueryRow(r.Context(), `
-		UPDATE users SET name=COALESCE($2,name), phone=COALESCE($3,phone),
-		       is_active=$4, updated_at=NOW()
-		 WHERE hub_id=$1 AND deleted_at IS NULL RETURNING id`,
-		d.HubUserID, d.Name, d.Phone, ativo).Scan(&id)
-	if err == nil {
-		h.responde(w, &id)
-		return
-	}
-	if !errors.Is(err, pgx.ErrNoRows) {
-		http.Error(w, "internal error", http.StatusInternalServerError)
-		return
-	}
-
-	// 2) Mesmo e-mail, ainda sem vínculo → vincula em vez de duplicar.
-	if d.Email != "" {
-		err = h.db.QueryRow(r.Context(), `
-			UPDATE users SET hub_id=$1, name=COALESCE($3,name), phone=COALESCE($4,phone),
-			       is_active=$5, updated_at=NOW()
-			 WHERE LOWER(email)=LOWER($2) AND hub_id IS NULL AND deleted_at IS NULL
-			 RETURNING id`,
-			d.HubUserID, d.Email, d.Name, d.Phone, ativo).Scan(&id)
-		if err == nil {
-			h.responde(w, &id)
-			return
-		}
-		if !errors.Is(err, pgx.ErrNoRows) {
-			http.Error(w, "internal error", http.StatusInternalServerError)
-			return
-		}
-	}
-
-	// 3) Ninguém. Não é erro: a pessoa ainda não clicou, e o JIT a criará com
-	// este mesmo payload quando clicar. `externalId` nulo encerra o evento.
-	h.responde(w, nil)
-}
+// Mora em hubsync_usuario.go (matching, criação silenciosa, carteira, regra da
+// última alteração e anti-eco).
 
 // ── user.password_changed ───────────────────────────────────────────────────
 
@@ -393,7 +329,7 @@ func (h *HubSyncHandler) trocarSenha(w http.ResponseWriter, r *http.Request, env
 
 	var id string
 	err = h.db.QueryRow(r.Context(),
-		`UPDATE users SET password_hash = $2, updated_at = NOW()
+		`UPDATE users SET password_hash = $2
 		  WHERE hub_id = $1 AND deleted_at IS NULL
 		  RETURNING id`, d.HubUserID, string(hash)).Scan(&id)
 

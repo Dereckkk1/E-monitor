@@ -641,6 +641,11 @@ func main() {
 		go mcpModulo.IniciarVarredor(ctx)
 	}
 
+	// A tela /admin/users avisa o hub (usuario.upsert / usuario.desativar) pelo
+	// mesmo cliente das outras portas — spec do hub 2026-12-10.
+	usersHandler := handlers.NewUsersHandler(usersRepo, welcomeSvc)
+	usersHandler.Hub = hub.New(cfg.HubURL, cfg.HubPlatformKey)
+
 	deps := api.Deps{
 		Stations:     &handlers.StationsHandler{Repo: stations, Workers: sup},
 		Clients:      &handlers.ClientsHandler{Repo: clients, Hub: hub.New(cfg.HubURL, cfg.HubPlatformKey)},
@@ -722,7 +727,7 @@ func main() {
 		DistributionRules:     &handlers.DistributionRulesHandler{Repo: distRulesRepo, CampaignRepo: campaigns},
 		DistributionOverrides: &handlers.DistributionOverridesHandler{Repo: distOverRepo, Recat: distRulesRepo},
 		Pricing:               &handlers.PricingHandler{Repo: pricingRepo, CampaignRepo: campaigns},
-		Users:                 handlers.NewUsersHandler(usersRepo, welcomeSvc),
+		Users:                 usersHandler,
 		Welcome:               handlers.NewWelcomeHandler(welcomeSvc),
 		PostSale:              handlers.NewPostSaleHandler(postSaleSvc, logger),
 		PostSalePublic:        handlers.NewPostSalePublicHandler(postSaleSvc, logger),
