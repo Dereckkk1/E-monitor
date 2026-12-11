@@ -197,6 +197,9 @@ func NewRouter(d Deps) http.Handler {
 			// Listagem para a reconciliacao noturna do §9.6. Mesma porta do
 			// sync — chave de plataforma, sem sessao.
 			r.Get("/hub/users", d.HubSync.ListUsers)
+			// Conferência diária do espelho de pós-venda (spec 2026-12-10, §4.3): a mesma
+			// porta e a mesma chave do /hub/users.
+			r.Get("/hub/pos-vendas", d.HubSync.ListPosVendas)
 		}
 		// Leitura do hub (Central consolidada, spec 2026-09-02 §5.3): a mesma
 		// porta servidor-a-servidor do /hub/sync, e pelo mesmo motivo — quem

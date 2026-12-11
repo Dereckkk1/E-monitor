@@ -157,6 +157,10 @@ func (s *Service) Publish(ctx context.Context, reportID uuid.UUID) (*PublishResu
 		}
 	}
 	s.clearPending(reportID)
+	// Espelho (spec §4.1, ponto 1): o envio terminou. Só aqui, com os
+	// destinatários já criados, a ficha tem o "abriram 0 de Y" certo. Segundo
+	// plano: nunca bloqueia a resposta do envio.
+	s.repo.AvisarHub(reportID)
 	s.log.Info("postsale: publicado",
 		zap.String("report_id", reportID.String()),
 		zap.Int("recipients", res.Recipients),

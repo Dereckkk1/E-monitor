@@ -154,6 +154,14 @@ type ListItem struct {
 	Recipients int        `json:"recipients_count"`
 	Opened     int        `json:"opened_count"`
 
+	// Origin é "emonitor" (pós-venda próprio) ou "hub" (ESPELHO — só consulta,
+	// spec do espelho §6). Link é a tela do pós-venda na ORIGEM; nulo nos
+	// próprios. Media é ["radio"] nos próprios e o `meios` da ficha nos espelhos
+	// (a linha mostra "rádio + OOH" quando tem "ooh").
+	Origin string   `json:"origin"`
+	Link   *string  `json:"link"`
+	Media  []string `json:"media"`
+
 	// Período coberto = da primeira à última data entre os blocos. É o que a
 	// listagem usa como competência do fechamento — filtrar por data de envio
 	// acharia o relatório de junho despachado em julho no balde errado.

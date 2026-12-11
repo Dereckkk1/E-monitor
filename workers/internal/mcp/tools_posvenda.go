@@ -213,6 +213,12 @@ type posVendaItem struct {
 	PeriodoDe     *string `json:"periodo_de"`
 	PeriodoAte    *string `json:"periodo_ate"`
 	Tela          *string `json:"tela"`
+	// Origem é "emonitor" (pós-venda daqui) ou "hub" (ESPELHO do pós-venda enviado
+	// no hub, só consulta). Link é a tela na ORIGEM (só no espelho); Tela é a daqui
+	// e fica nula no espelho, que não tem tela neste portal. Meios: "radio" e/ou "ooh".
+	Origem string   `json:"origem"`
+	Meios  []string `json:"meios"`
+	Link   *string  `json:"link"`
 }
 
 type contagensPosVenda struct {
@@ -408,7 +414,10 @@ func registrarPosVenda(s *sdk.Server, cfg ConfigServidor) {
 	ferramentaLeitura(s, cfg, "listar_pos_vendas",
 		"Lista os pós-vendas (/admin/pos-venda): título, cliente, estado (enviado/rascunho), datas, nº de campanhas, de "+
 			"destinatários e de quem abriu, período e o link da tela de cada um; mais as contagens por estado. Filtros: busca, "+
-			"cliente_id, competencia (AAAA-MM), estado. Lista paginada (até 50 por página).",
+			"cliente_id, competencia (AAAA-MM), estado. Lista paginada (até 50 por página). "+
+			"Traz também, só para consulta, os pós-vendas ENVIADOS no hub (origem \"hub\"; meios radio e/ou ooh): eles têm "+
+			"`link` (a tela na origem) e não têm `tela` aqui; obter_pos_venda, destinatarios_pos_venda, reenviar e revogar "+
+			"valem só para os de origem \"emonitor\".",
 		func(ctx context.Context, L *Leitura, in entradaListarPosVendas) (*sdk.CallToolResult, error) {
 			f := postsale.ListFilter{Q: strings.TrimSpace(in.Busca)} // como o handler
 			if in.Competencia != "" {
@@ -451,7 +460,8 @@ func registrarPosVenda(s *sdk.Server, cfg ConfigServidor) {
 				return posVendaItem{ID: it.ID.String(), Titulo: h.texto(it.Title, tetoTitulo), Cliente: refDe(it.ClientID, it.ClientName),
 					Estado: nomeEstadoPosVenda[it.Status], EnviadoEm: instanteOpc(it.SentAt), CriadoEm: instante(it.CreatedAt),
 					Campanhas: it.Campaigns, Destinatarios: it.Recipients, Abriram: it.Opened,
-					PeriodoDe: diaOpc(it.PeriodFrom), PeriodoAte: diaOpc(it.PeriodTo), Tela: cfg.link("/admin/pos-venda/" + it.ID.String())}
+					PeriodoDe: diaOpc(it.PeriodFrom), PeriodoAte: diaOpc(it.PeriodTo), Tela: telaPosVenda(cfg, it),
+					Origem: it.Origin, Meios: it.Media, Link: it.Link}
 			})
 			if h.cortou {
 				o.Ressalvas = append(o.Ressalvas, ressalvaTextoCortado)
@@ -633,4 +643,14 @@ func mapearErr[A, B any](l lista[A], f func(A) (B, error)) (lista[B], error) {
 		out[i] = b
 	}
 	return lista[B]{Items: out, Page: l.Page, Ressalvas: l.Ressalvas}, nil
+}
+
+// telaPosVenda é a tela DESTE portal do pós-venda. O espelho (origem hub) não
+// tem tela aqui — o id dele não existe em /admin/pos-venda/:id —, então fica
+// nula e o `link` aponta para a origem.
+func telaPosVenda(cfg ConfigServidor, it postsale.ListItem) *string {
+	if it.Origin == "hub" {
+		return nil
+	}
+	return cfg.link("/admin/pos-venda/" + it.ID.String())
 }

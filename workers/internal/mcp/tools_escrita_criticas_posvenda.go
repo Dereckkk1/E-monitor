@@ -375,7 +375,14 @@ func escritaRevogarDestinatarioPosVenda(cfg ConfigServidor) Escrita[entradaDesti
 			if p != nil {
 				by = p.UserID
 			}
-			if err := E.Leitura.PosVenda.RevokeRecipient(ctx, pl.rec.ID, by); err != nil {
+			// O repositório do SERVIÇO (o das rotas), e não o de leitura do MCP: é ele que
+			// carrega o aviso ao hub (espelho de pós-venda, spec §4.1) — revogar pelo MCP
+			// também muda a ficha. Sem serviço (teste), o de leitura, como antes.
+			revogador := E.Leitura.PosVenda
+			if E.PosVenda != nil {
+				revogador = E.PosVenda.Repo()
+			}
+			if err := revogador.RevokeRecipient(ctx, pl.rec.ID, by); err != nil {
 				if errors.Is(err, postsale.ErrNotFound) {
 					return feito{}, errRecusa(acoes.CodigoNaoEncontrado,
 						"o destinatário sumiu enquanto o pedido esperava: nada foi revogado. Confira com destinatarios_pos_venda")

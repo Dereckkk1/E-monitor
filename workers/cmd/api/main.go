@@ -522,6 +522,16 @@ func main() {
 		Log: logger,
 	})
 
+	// Espelho de pós-venda (spec do hub 2026-12-10 §4.1): o envio, a primeira
+	// abertura e a revogação avisam o hub em segundo plano. A base do link da
+	// ficha é a mesma do email. Hub não configurado = nada emite (e a base fica
+	// mesmo assim, para o `GET /hub/pos-vendas`).
+	var posVendaEmissor postsale.Emissor
+	if hc := hub.NewComTimeout(cfg.HubURL, cfg.HubPlatformKey, 25*time.Second); hc.Configured() {
+		posVendaEmissor = hc
+	}
+	postSaleSvc.Repo().SetHub(posVendaEmissor, cfg.NotificationsBaseURL)
+
 	// Emails diários de alerta de campanha (docs/features/campaign-notification-emails.md).
 	// Opt-in via NOTIFICATIONS_ENABLED; sem credenciais SMTP, mailer.New retorna noop.
 	if cfg.NotificationsEnabled {
@@ -660,7 +670,7 @@ func main() {
 		// pergunta ao hub; aqui o hub avisa o E-monitor. Nenhuma variavel de
 		// ambiente nova — e portanto nenhuma linha nova no bloco `environment:`
 		// do compose para alguem esquecer, que foi o 503 do PR #8.
-		HubSync:      handlers.NewHubSyncHandler(pool, hub.New(cfg.HubURL, cfg.HubPlatformKey)),
+		HubSync:      handlers.NewHubSyncHandler(pool, hub.New(cfg.HubURL, cfg.HubPlatformKey)).ComPosVenda(postSaleSvc.Repo()),
 		// A porta de LEITURA do hub (Central consolidada, spec 2026-09-02
 		// §5.3): mesma chave e mesma origem das duas linhas acima — uma
 		// configuracao so para os tres sentidos da ponte, e por isso tambem

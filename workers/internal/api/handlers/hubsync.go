@@ -11,6 +11,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 
 	"radiocheck/internal/hub"
+	"radiocheck/internal/postsale"
 )
 
 // HubSyncHandler recebe as mutações de identidade que o hub empurra — RFC-001
@@ -23,7 +24,8 @@ import (
 // `environment:` explícito do compose, que é justamente o que foi esquecido e
 // fez o SSO responder 503 em produção com o `.env` aparentemente certo (PR #8).
 //
-// **Os quatro eventos do §9.3 estão implementados**: `user.deactivate` (fatia 1),
+// **Os eventos implementados**: `post_sale.upsert` (espelho de pós-venda, 2026-12-10),
+// `user.deactivate` (fatia 1),
 // `client.upsert` e `user.upsert` (fatia 2), `user.password_changed` (fatia 3).
 // O ramo `default` continua existindo para eventos que uma versão futura do hub
 // invente — ele aceita e ignora, o que permite os dois lados subirem em ordens
@@ -37,6 +39,9 @@ import (
 type HubSyncHandler struct {
 	db  *pgxpool.Pool
 	hub *hub.Client
+	// posVenda é o repositório do espelho de pós-venda (hubsync_posvenda.go); nil = um
+	// repositório próprio sobre o mesmo pool.
+	posVenda *postsale.Repo
 }
 
 func NewHubSyncHandler(db *pgxpool.Pool, hc *hub.Client) *HubSyncHandler {
@@ -99,6 +104,8 @@ func (h *HubSyncHandler) Receive(w http.ResponseWriter, r *http.Request) {
 		h.upsertUsuario(w, r, env)
 	case "user.password_changed":
 		h.trocarSenha(w, r, env)
+	case "post_sale.upsert":
+		h.upsertPosVenda(w, r, env)
 	default:
 		// Evento que esta versão não implementa é ACEITO e ignorado.
 		//

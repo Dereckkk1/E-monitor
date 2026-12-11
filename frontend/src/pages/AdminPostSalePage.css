@@ -1236,3 +1236,21 @@
    senão diverge da tela toda vez que o dashboard mudar. Só o espaçamento entre
    as faixas mora aqui, que na página vem do .in-page. */
 .psc-insights-frame .in-row + .in-row { margin-top: 18px; }
+
+/* Espelho: pós-venda enviado no hub, só consulta. A linha é uma âncora para a
+   origem (aba nova), então o cursor e a etiqueta dizem que não é daqui. */
+.pv-item--mirror { cursor: pointer; }
+div.pv-item--mirror { cursor: default; }
+.pv-origin {
+  display: inline-block;
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  padding: 1px 8px;
+  border-radius: var(--radius-full);
+  background: var(--c-surface-2);
+  color: var(--pv-ink-2);
+  vertical-align: 1px;
+}
+.pv-origin--media { margin-left: 6px; }

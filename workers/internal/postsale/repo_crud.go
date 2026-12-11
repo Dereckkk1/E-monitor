@@ -211,11 +211,17 @@ func (r *Repo) Recipients(ctx context.Context, reportID uuid.UUID) ([]Recipient,
 
 // List alimenta /admin/pos-venda. Traz as contagens agregadas para a linha
 // "5 de 7 abriram" sem N+1.
-// listWhere monta o recorte compartilhado entre a contagem e a página. Os dois
-// TÊM que usar o mesmo predicado — se divergirem, o total da paginação deixa de
-// bater com o que a lista mostra e a última página vem vazia.
 //
-// Placeholders: $1 = busca, $2 = client_id, $3 = primeiro dia da competência.
+// A lista é a UNIÃO dos pós-vendas próprios (post_sale_reports) com os
+// ESPELHOS vindos do hub (post_sale_mirrors) — spec do espelho §6. Um UNION ALL
+// só, com paginação, contagem e ordem no SERVIDOR: carregar as duas listas e
+// juntar na memória quebraria a página 4 de um resultado que mudou de tamanho.
+//
+// listWhere e mirrorWhere compartilham os MESMOS três placeholders — $1 busca,
+// $2 client_id, $3 primeiro dia da competência — e TÊM que dizer o mesmo: se
+// divergirem, o total da paginação deixa de bater com o que a lista mostra e a
+// última página vem vazia. O estado ($4) é aplicado depois da união: o espelho
+// é sempre 'sent', então entra em "enviados" e sai de "rascunhos" sozinho.
 func listWhere() string {
 	return `
  WHERE ($1 = '' OR r.title ILIKE '%' || $1 || '%' OR c.name ILIKE '%' || $1 || '%')
@@ -225,6 +231,44 @@ func listWhere() string {
           WHERE b.report_id = r.id
             AND b.period_from <= ($3::date + INTERVAL '1 month' - INTERVAL '1 day')
             AND b.period_to   >= $3::date))`
+}
+
+// mirrorWhere é o listWhere do espelho. Espelho sem período não responde por
+// competência nenhuma — como o relatório próprio sem bloco.
+func mirrorWhere() string {
+	return `
+ WHERE ($1 = '' OR m.title ILIKE '%' || $1 || '%' OR c.name ILIKE '%' || $1 || '%')
+   AND ($2::uuid IS NULL OR m.client_id = $2::uuid)
+   AND ($3::date IS NULL OR (
+            m.period_from <= ($3::date + INTERVAL '1 month' - INTERVAL '1 day')
+        AND m.period_to   >= $3::date))`
+}
+
+// listUnion é o CTE `u` com as duas origens no MESMO formato de colunas.
+// `origin` é 'emonitor' (próprio) ou 'hub' (espelho); `link` só existe no espelho.
+func listUnion() string {
+	return `
+WITH u AS (
+SELECT r.id, 'emonitor'::text AS origin, r.client_id, c.name AS client_name, c.logo_url,
+       r.title, r.status, r.sent_at, r.created_at,
+       (SELECT COUNT(*) FROM post_sale_report_campaigns b WHERE b.report_id = r.id)::int AS campaigns,
+       (SELECT COUNT(*) FROM post_sale_report_recipients p WHERE p.report_id = r.id)::int AS recipients,
+       (SELECT COUNT(*) FROM post_sale_report_recipients p
+         WHERE p.report_id = r.id AND p.opened_at IS NOT NULL)::int AS opened,
+       (SELECT MIN(b.period_from) FROM post_sale_report_campaigns b WHERE b.report_id = r.id) AS period_from,
+       (SELECT MAX(b.period_to)   FROM post_sale_report_campaigns b WHERE b.report_id = r.id) AS period_to,
+       NULL::text AS link,
+       ARRAY['radio']::text[] AS media
+  FROM post_sale_reports r
+  JOIN clients c ON c.id = r.client_id` + listWhere() + `
+UNION ALL
+SELECT m.id, 'hub'::text, m.client_id, c.name, c.logo_url,
+       m.title, 'sent'::text, m.sent_at, m.origin_created_at,
+       jsonb_array_length(m.campaigns)::int, m.recipients, m.opened,
+       m.period_from, m.period_to, m.link, m.media
+  FROM post_sale_mirrors m
+  JOIN clients c ON c.id = m.client_id` + mirrorWhere() + `
+)`
 }
 
 // List devolve uma página do recorte, mais as contagens por estado.
@@ -247,12 +291,11 @@ func (r *Repo) List(ctx context.Context, f ListFilter) (*ListPage, error) {
 	}
 
 	var counts ListCounts
-	err := r.pool.QueryRow(ctx, `
+	err := r.pool.QueryRow(ctx, listUnion()+`
 SELECT COUNT(*)::int,
-       COUNT(*) FILTER (WHERE r.status = 'sent')::int,
-       COUNT(*) FILTER (WHERE r.status = 'draft')::int
-  FROM post_sale_reports r
-  JOIN clients c ON c.id = r.client_id`+listWhere(),
+       COUNT(*) FILTER (WHERE status = 'sent')::int,
+       COUNT(*) FILTER (WHERE status = 'draft')::int
+  FROM u`,
 		f.Q, client, month).Scan(&counts.All, &counts.Sent, &counts.Draft)
 	if err != nil {
 		return nil, fmt.Errorf("postsale: contar: %w", err)
@@ -289,20 +332,14 @@ SELECT COUNT(*)::int,
 }
 
 func (r *Repo) listItems(ctx context.Context, f ListFilter, client, month any, offset int) ([]ListItem, error) {
-	rows, err := r.pool.Query(ctx, `
-SELECT r.id, r.client_id, c.name, c.logo_url, r.title, r.status, r.sent_at, r.created_at,
-       (SELECT COUNT(*) FROM post_sale_report_campaigns b WHERE b.report_id = r.id)::int,
-       (SELECT COUNT(*) FROM post_sale_report_recipients p WHERE p.report_id = r.id)::int,
-       (SELECT COUNT(*) FROM post_sale_report_recipients p
-         WHERE p.report_id = r.id AND p.opened_at IS NOT NULL)::int,
-       (SELECT MIN(b.period_from) FROM post_sale_report_campaigns b WHERE b.report_id = r.id),
-       (SELECT MAX(b.period_to)   FROM post_sale_report_campaigns b WHERE b.report_id = r.id)
-  FROM post_sale_reports r
-  JOIN clients c ON c.id = r.client_id`+listWhere()+`
-   AND ($4 = '' OR r.status = $4)
- -- r.id no desempate: sem ele, dois relatórios criados no mesmo segundo podem
+	rows, err := r.pool.Query(ctx, listUnion()+`
+SELECT id, origin, client_id, client_name, logo_url, title, status, sent_at, created_at,
+       campaigns, recipients, opened, period_from, period_to, link, media
+  FROM u
+ WHERE ($4 = '' OR status = $4)
+ -- id no desempate: sem ele, dois relatórios criados no mesmo segundo podem
  -- trocar de lugar entre páginas e sumir da listagem.
- ORDER BY COALESCE(r.sent_at, r.created_at) DESC, r.id DESC
+ ORDER BY COALESCE(sent_at, created_at) DESC, id DESC
  LIMIT $5 OFFSET $6`,
 		f.Q, client, month, f.Status, f.PerPage, offset)
 	if err != nil {
@@ -313,10 +350,10 @@ SELECT r.id, r.client_id, c.name, c.logo_url, r.title, r.status, r.sent_at, r.cr
 	out := []ListItem{}
 	for rows.Next() {
 		var it ListItem
-		if err := rows.Scan(&it.ID, &it.ClientID, &it.ClientName, &it.ClientLogo,
+		if err := rows.Scan(&it.ID, &it.Origin, &it.ClientID, &it.ClientName, &it.ClientLogo,
 			&it.Title, &it.Status, &it.SentAt, &it.CreatedAt,
 			&it.Campaigns, &it.Recipients, &it.Opened,
-			&it.PeriodFrom, &it.PeriodTo); err != nil {
+			&it.PeriodFrom, &it.PeriodTo, &it.Link, &it.Media); err != nil {
 			return nil, err
 		}
 		out = append(out, it)
@@ -412,13 +449,38 @@ func (r *Repo) ResolveToken(ctx context.Context, token string) (*ResolvedReport,
 
 // TouchOpen registra a abertura. Falha aqui nunca pode derrubar a resposta:
 // telemetria não é o produto.
+//
+// A PRIMEIRA abertura de um destinatário (opened_at era NULL) muda o "abriram X
+// de Y" da ficha, então avisa o hub — em segundo plano, nunca esperando (spec do
+// espelho §4.1, ponto 2). Da segunda em diante só open_count anda, e a ficha não
+// tem esse número: nada a emitir.
 func (r *Repo) TouchOpen(ctx context.Context, recipientID uuid.UUID) error {
-	_, err := r.pool.Exec(ctx,
-		`UPDATE post_sale_report_recipients
-		    SET opened_at = COALESCE(opened_at, NOW()),
-		        open_count = open_count + 1
-		  WHERE id = $1`, recipientID)
-	return err
+	// "Era NULL?" tem de ser lido ANTES do UPDATE; o CTE `antes` enxerga o
+	// snapshot do início do comando, que é o estado de antes.
+	var first bool
+	var reportID uuid.UUID
+	err := r.pool.QueryRow(ctx, `
+WITH antes AS (
+  SELECT opened_at FROM post_sale_report_recipients WHERE id = $1
+), up AS (
+  UPDATE post_sale_report_recipients
+     SET opened_at = COALESCE(opened_at, NOW()),
+         open_count = open_count + 1
+   WHERE id = $1
+   RETURNING report_id
+)
+SELECT up.report_id, COALESCE((SELECT opened_at IS NULL FROM antes), FALSE) FROM up`,
+		recipientID).Scan(&reportID, &first)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil // sem destinatário: como o Exec de antes, não é erro
+	}
+	if err != nil {
+		return err
+	}
+	if first {
+		r.avisarHub(reportID)
+	}
+	return nil
 }
 
 // RevokeRecipient mata um link. Idempotente. Depois disso o token responde 404
@@ -432,16 +494,30 @@ func (r *Repo) RevokeRecipient(ctx context.Context, recipientID, by uuid.UUID) e
 	if by != uuid.Nil {
 		actor = &by
 	}
-	tag, err := r.pool.Exec(ctx,
-		`UPDATE post_sale_report_recipients
-		    SET revoked_at = COALESCE(revoked_at, NOW()),
-		        revoked_by = COALESCE(revoked_by, $2)
-		  WHERE id = $1`, recipientID, actor)
+	// `antes` diz se este destinatário JÁ estava revogado: só a primeira
+	// revogação muda a ficha (atualizadoEm) e merece aviso ao hub.
+	var reportID uuid.UUID
+	var first bool
+	err := r.pool.QueryRow(ctx, `
+WITH antes AS (
+  SELECT revoked_at FROM post_sale_report_recipients WHERE id = $1
+), up AS (
+  UPDATE post_sale_report_recipients
+     SET revoked_at = COALESCE(revoked_at, NOW()),
+         revoked_by = COALESCE(revoked_by, $2)
+   WHERE id = $1
+   RETURNING report_id
+)
+SELECT up.report_id, COALESCE((SELECT revoked_at IS NULL FROM antes), FALSE) FROM up`,
+		recipientID, actor).Scan(&reportID, &first)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrNotFound
+	}
 	if err != nil {
 		return fmt.Errorf("postsale: revogar: %w", err)
 	}
-	if tag.RowsAffected() == 0 {
-		return ErrNotFound
+	if first {
+		r.avisarHub(reportID)
 	}
 	return nil
 }

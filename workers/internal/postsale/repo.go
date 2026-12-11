@@ -15,6 +15,8 @@ import (
 // Checking. Sem estado além do pool.
 type Repo struct {
 	pool *pgxpool.Pool
+	// aviso é a emissão do `pos_venda.upsert` ao hub (mirror.go); nil = não emite.
+	aviso *avisoHub
 }
 
 func NewRepo(pool *pgxpool.Pool) *Repo { return &Repo{pool: pool} }

@@ -106,6 +106,88 @@ function EmptyState() {
   )
 }
 
+/**
+ * Conteúdo da linha — o MESMO para o pós-venda próprio e para o espelho; só o
+ * invólucro (Link interno × âncora para a origem) muda.
+ */
+function RowBody({ r }) {
+  const pct = r.recipients_count
+    ? Math.round((r.opened_count / r.recipients_count) * 100)
+    : 0
+  const competence = competenceLabel(r.period_from, r.period_to)
+  const espelho = r.origin === 'hub'
+  return (
+    <>
+      <StationAvatar
+        station={{ name: r.client_name, logo_url: r.client_logo_url }}
+        size={38}
+      />
+
+      <div className="pv-item-id">
+        <div className="pv-item-title">{r.title}</div>
+        <div className="pv-item-meta">
+          {r.client_name} · {r.campaigns_count}{' '}
+          {r.campaigns_count === 1 ? 'campanha' : 'campanhas'}
+          {competence && <> · {competence}</>}
+          {espelho && (
+            <>
+              {' · '}
+              <span className="pv-origin">enviado pelo hub</span>
+              {(r.media ?? []).includes('ooh') && (
+                <span className="pv-origin pv-origin--media">rádio + OOH</span>
+              )}
+            </>
+          )}
+        </div>
+      </div>
+
+      <div className="pv-item-when">
+        {r.sent_at ? `enviado ${fmtDate(r.sent_at)}` : `criado ${fmtDate(r.created_at)}`}
+      </div>
+
+      <div className="pv-opens">
+        {r.status === 'sent' ? (
+          <>
+            <span className="pv-opens-num">{r.opened_count}</span> de{' '}
+            {r.recipients_count} abriram
+            <div className="pv-opens-bar">
+              <div className="pv-opens-fill" style={{ width: `${pct}%` }} />
+            </div>
+          </>
+        ) : '—'}
+      </div>
+
+      <span className={`pv-status pv-status--${r.status}`}>
+        {r.status === 'sent' ? 'Enviado' : 'Rascunho'}
+      </span>
+    </>
+  )
+}
+
+/**
+ * Linha do ESPELHO (pós-venda enviado no hub): só consulta. Abre o `link` — a tela
+ * do pós-venda na origem — em aba nova, com noopener; nunca /admin/pos-venda/:id,
+ * que não existe para ele. Sem ações de reenviar/revogar. Link que não é http(s)
+ * (a API já o recusa, mas a tela não confia) vira linha sem destino.
+ */
+function MirrorRow({ r }) {
+  const seguro = typeof r.link === 'string' && /^https?:\/\//i.test(r.link)
+  if (!seguro) {
+    return <div className="pv-item pv-item--mirror"><RowBody r={r} /></div>
+  }
+  return (
+    <a
+      href={r.link}
+      target="_blank"
+      rel="noopener noreferrer"
+      title="Abre o pós-venda no hub, em outra aba"
+      className="pv-item pv-item--mirror"
+    >
+      <RowBody r={r} />
+    </a>
+  )
+}
+
 export default function AdminPostSalePage() {
   const [q, setQ] = useState('')
   const [filter, setFilter] = useState('all')
@@ -268,49 +350,13 @@ export default function AdminPostSalePage() {
           </div>
 
           <div className="pv-list" aria-busy={query.isFetching}>
-            {reports.map(r => {
-              const pct = r.recipients_count
-                ? Math.round((r.opened_count / r.recipients_count) * 100)
-                : 0
-              const competence = competenceLabel(r.period_from, r.period_to)
-              return (
+            {reports.map(r => (r.origin === 'hub'
+              ? <MirrorRow key={r.id} r={r} />
+              : (
                 <Link key={r.id} to={`/admin/pos-venda/${r.id}`} className="pv-item">
-                  <StationAvatar
-                    station={{ name: r.client_name, logo_url: r.client_logo_url }}
-                    size={38}
-                  />
-
-                  <div className="pv-item-id">
-                    <div className="pv-item-title">{r.title}</div>
-                    <div className="pv-item-meta">
-                      {r.client_name} · {r.campaigns_count}{' '}
-                      {r.campaigns_count === 1 ? 'campanha' : 'campanhas'}
-                      {competence && <> · {competence}</>}
-                    </div>
-                  </div>
-
-                  <div className="pv-item-when">
-                    {r.sent_at ? `enviado ${fmtDate(r.sent_at)}` : `criado ${fmtDate(r.created_at)}`}
-                  </div>
-
-                  <div className="pv-opens">
-                    {r.status === 'sent' ? (
-                      <>
-                        <span className="pv-opens-num">{r.opened_count}</span> de{' '}
-                        {r.recipients_count} abriram
-                        <div className="pv-opens-bar">
-                          <div className="pv-opens-fill" style={{ width: `${pct}%` }} />
-                        </div>
-                      </>
-                    ) : '—'}
-                  </div>
-
-                  <span className={`pv-status pv-status--${r.status}`}>
-                    {r.status === 'sent' ? 'Enviado' : 'Rascunho'}
-                  </span>
+                  <RowBody r={r} />
                 </Link>
-              )
-            })}
+              )))}
 
             {reports.length === 0 && (
               <div className="pv-list-none">
