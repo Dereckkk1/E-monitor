@@ -23,6 +23,11 @@ type Summary struct {
 	NoFingerprint int64    `json:"x_no_fingerprint"`
 	StreamDown    int64    `json:"x_stream_down"`
 	Unmonitored   int64    `json:"x_unmonitored"`
+	LiveRead      int64    `json:"x_live_read"`
+	NotLinked     int64    `json:"x_not_linked"`
+	OtherMaterial int64    `json:"x_other_material"`
+	StationSilent int64    `json:"x_station_silent"`
+	NeverMatched  int64    `json:"x_never_matched"`
 	Pct           *float64 `json:"pct"`
 }
 
@@ -92,7 +97,12 @@ func (r *Repo) summarize(ctx context.Context, from, to time.Time, f Filter) (Sum
 		       COALESCE(SUM(a.x_duplicate), 0)::bigint,
 		       COALESCE(SUM(a.x_no_fingerprint), 0)::bigint,
 		       COALESCE(SUM(a.x_stream_down), 0)::bigint,
-		       COALESCE(SUM(a.x_unmonitored), 0)::bigint
+		       COALESCE(SUM(a.x_unmonitored), 0)::bigint,
+		       COALESCE(SUM(a.x_live_read), 0)::bigint,
+		       COALESCE(SUM(a.x_not_linked), 0)::bigint,
+		       COALESCE(SUM(a.x_other_material), 0)::bigint,
+		       COALESCE(SUM(a.x_station_silent), 0)::bigint,
+		       COALESCE(SUM(a.x_never_matched), 0)::bigint
 		FROM assertiveness_daily a
 		WHERE a.for_date >= $1::date AND a.for_date <= $2::date
 		  AND ($3::uuid IS NULL OR EXISTS (
@@ -100,12 +110,14 @@ func (r *Repo) summarize(ctx context.Context, from, to time.Time, f Filter) (Sum
 		         WHERE c.id = a.campaign_id AND c.client_id = $3))
 		  AND ($4::uuid[] = '{}' OR a.campaign_id = ANY($4))`,
 		from, to, f.ClientID, ids,
-	).Scan(&s.Auto, &s.Miss, &s.Duplicate, &s.NoFingerprint, &s.StreamDown, &s.Unmonitored)
+	).Scan(&s.Auto, &s.Miss, &s.Duplicate, &s.NoFingerprint, &s.StreamDown, &s.Unmonitored,
+		&s.LiveRead, &s.NotLinked, &s.OtherMaterial, &s.StationSilent, &s.NeverMatched)
 	if err != nil {
 		return s, err
 	}
 
-	s.ManualTotal = s.Miss + s.Duplicate + s.NoFingerprint + s.StreamDown + s.Unmonitored
+	s.ManualTotal = s.Miss + s.Duplicate + s.NoFingerprint + s.StreamDown + s.Unmonitored +
+		s.LiveRead + s.NotLinked + s.OtherMaterial + s.StationSilent + s.NeverMatched
 	if den := s.Auto + s.Miss; den > 0 {
 		pct := 100 * float64(s.Auto) / float64(den)
 		s.Pct = &pct

@@ -1,0 +1,43 @@
+.info-tip-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  margin-left: 4px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  /* o cinza do rótulo do card: o gray-500 (#94a3b8) dá 2,6:1 no branco, abaixo dos 3:1 de ícone */
+  color: var(--color-gray-600, #475569);
+  vertical-align: middle;
+  cursor: pointer;
+  transition: color .15s ease, background-color .15s ease;
+}
+.info-tip-btn:hover,
+.info-tip-btn--open {
+  color: var(--color-tertiary-500, #E81E75);
+  background: #fbe3ee;
+}
+.info-tip-btn:focus-visible {
+  outline: 2px solid var(--color-tertiary-500, #E81E75);
+  outline-offset: 1px;
+}
+
+.info-tip-pop {
+  position: fixed;
+  z-index: 1000;
+  overflow-y: auto;
+  box-sizing: border-box;
+  padding: 14px 16px;
+  background: #fff;
+  border: 1px solid var(--color-gray-200, #e2e8f0);
+  border-radius: 12px;
+  box-shadow: 0 10px 25px -5px rgba(15, 23, 42, .18), 0 4px 10px -4px rgba(15, 23, 42, .08);
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--color-gray-600, #475569);
+  text-align: left;
+  font-weight: 400;
+}

@@ -64,6 +64,9 @@ func covZSeed(t *testing.T) *covZWorld {
 	return w
 }
 
+// station cria uma emissora JÁ vinculada: entra na lista da campanha e na de
+// todo material da campanha, como o wizard faz. O balde not_linked existe
+// justamente pra emissora fora desse vínculo; use unlink pra montar esse caso.
 func (w *covZWorld) station(t *testing.T, name string) uuid.UUID {
 	t.Helper()
 	var id uuid.UUID
@@ -75,10 +78,17 @@ func (w *covZWorld) station(t *testing.T, name string) uuid.UUID {
 		_, _ = w.pool.Exec(bg, `DELETE FROM stream_health_events WHERE station_id=$1`, id)
 		_, _ = w.pool.Exec(bg, `DELETE FROM stations WHERE id=$1`, id)
 	})
+	_, err := w.pool.Exec(w.ctx,
+		`UPDATE campaigns SET target_stations = array_append(target_stations, $1) WHERE id = $2`, id, w.camp)
+	require.NoError(t, err)
+	_, err = w.pool.Exec(w.ctx,
+		`UPDATE campaign_materials SET target_stations = array_append(target_stations, $1) WHERE campaign_id = $2`, id, w.camp)
+	require.NoError(t, err)
 	return id
 }
 
-// material cria um material do cliente; fp nil = sem fingerprint gerado.
+// material cria um material do cliente, vinculado à campanha em todas as
+// emissoras que ela já tem; fp nil = sem fingerprint gerado.
 func (w *covZWorld) material(t *testing.T, title string, fp *time.Time) uuid.UUID {
 	t.Helper()
 	var id uuid.UUID
@@ -86,7 +96,43 @@ func (w *covZWorld) material(t *testing.T, title string, fp *time.Time) uuid.UUI
 		`INSERT INTO materials (client_id, title, duration_seconds, master_storage_path, master_sha256, fingerprint_generated_at)
 		 VALUES ($1,$2,30,'covz/'||$2,'covz-'||$3::text,$4) RETURNING id`,
 		w.client, title, uuid.NewString(), fp).Scan(&id))
+	_, err := w.pool.Exec(w.ctx,
+		`INSERT INTO campaign_materials (campaign_id, material_id, target_stations)
+		 SELECT id, $2, target_stations FROM campaigns WHERE id = $1`, w.camp, id)
+	require.NoError(t, err)
 	return id
+}
+
+// liveType devolve o tipo de material "Ao vivo" (cria se a base não tiver).
+func (w *covZWorld) liveType(t *testing.T) uuid.UUID {
+	t.Helper()
+	var id uuid.UUID
+	require.NoError(t, w.pool.QueryRow(w.ctx,
+		`INSERT INTO material_types (name, color) VALUES ('Ao vivo', '#8b5cf6')
+		 ON CONFLICT (name) DO UPDATE SET name = EXCLUDED.name RETURNING id`).Scan(&id))
+	return id
+}
+
+func (w *covZWorld) setType(t *testing.T, material, typ uuid.UUID) {
+	t.Helper()
+	_, err := w.pool.Exec(w.ctx, `UPDATE materials SET type_id = $1 WHERE id = $2`, typ, material)
+	require.NoError(t, err)
+}
+
+// unlink tira a emissora do vínculo do material (material != uuid.Nil) ou da
+// campanha inteira (material == uuid.Nil).
+func (w *covZWorld) unlink(t *testing.T, material, station uuid.UUID) {
+	t.Helper()
+	var err error
+	if material == uuid.Nil {
+		_, err = w.pool.Exec(w.ctx,
+			`UPDATE campaigns SET target_stations = array_remove(target_stations, $1) WHERE id = $2`, station, w.camp)
+	} else {
+		_, err = w.pool.Exec(w.ctx,
+			`UPDATE campaign_materials SET target_stations = array_remove(target_stations, $1)
+			 WHERE campaign_id = $2 AND material_id = $3`, station, w.camp, material)
+	}
+	require.NoError(t, err)
 }
 
 // detection insere uma deteccao (auto ou manual) e a projecao canonica.
@@ -139,8 +185,9 @@ func (w *covZWorld) health(t *testing.T, station uuid.UUID, typ string, at time.
 
 // totals soma as colunas da tabela para a campanha do mundo no intervalo.
 type covZTotals struct {
-	Auto, Miss, Dup, NoFP, Down, Unmon int
-	Rows                               int
+	Auto, Miss, Dup, NoFP, Down, Unmon       int
+	Live, NotLinked, Other, Silent, NeverHit int
+	Rows                                     int
 }
 
 func (w *covZWorld) totals(t *testing.T, from, to string) covZTotals {
@@ -149,10 +196,14 @@ func (w *covZWorld) totals(t *testing.T, from, to string) covZTotals {
 	require.NoError(t, w.pool.QueryRow(w.ctx, `
 		SELECT COALESCE(SUM(auto),0), COALESCE(SUM(miss),0), COALESCE(SUM(x_duplicate),0),
 		       COALESCE(SUM(x_no_fingerprint),0), COALESCE(SUM(x_stream_down),0),
-		       COALESCE(SUM(x_unmonitored),0), COUNT(*)
+		       COALESCE(SUM(x_unmonitored),0),
+		       COALESCE(SUM(x_live_read),0), COALESCE(SUM(x_not_linked),0),
+		       COALESCE(SUM(x_other_material),0), COALESCE(SUM(x_station_silent),0),
+		       COALESCE(SUM(x_never_matched),0), COUNT(*)
 		FROM assertiveness_daily
 		WHERE campaign_id=$1 AND for_date BETWEEN $2::date AND $3::date`, w.camp, from, to).
-		Scan(&x.Auto, &x.Miss, &x.Dup, &x.NoFP, &x.Down, &x.Unmon, &x.Rows))
+		Scan(&x.Auto, &x.Miss, &x.Dup, &x.NoFP, &x.Down, &x.Unmon,
+			&x.Live, &x.NotLinked, &x.Other, &x.Silent, &x.NeverHit, &x.Rows))
 	return x
 }
 

@@ -90,6 +90,107 @@ func TestCovZ_Recompute_ClassifiesEveryBucket(t *testing.T) {
 	assert.Equal(t, covZTotals{}, w.totals(t, "2026-08-01", "2026-08-31"))
 }
 
+// covZExcusesScenario monta um julho/2026 com um exemplo de cada balde que
+// nasceu da revisao de nov/2026, mais dois controles que TEM de continuar miss:
+//
+//	live_read=1  not_linked=2 (material e campanha)  other_material=1
+//	station_silent=1  never_matched=1  miss=2  auto=5
+func covZExcusesScenario(t *testing.T, w *covZWorld) {
+	t.Helper()
+	early := brt(2026, time.June, 1, 0, 0)
+	mSpot := w.material(t, "Spot Principal", &early)
+	mOther := w.material(t, "Spot Irmao", &early)
+	mLive := w.material(t, "Leitura Ao Vivo", &early)
+	w.setType(t, mLive, w.liveType(t))
+	mNever := w.material(t, "Spot Nunca Casou", &early)
+
+	s1 := w.station(t, "Radio Baldes Um FM")
+	s2 := w.station(t, "Radio Baldes Dois FM")
+	s3 := w.station(t, "Radio Baldes Tres FM")
+	s4 := w.station(t, "Radio Baldes Quatro FM")
+
+	// live_read: s1 tem sinal no dia (auto as 10h); a manual e de material "Ao vivo".
+	w.detection(t, s1, mSpot, brt(2026, time.July, 5, 10, 0), false, "")
+	w.detection(t, s1, mLive, brt(2026, time.July, 5, 12, 0), true, "")
+
+	// not_linked pelo material: s2 continua na campanha, mas fora da lista do mSpot.
+	w.unlink(t, mSpot, s2)
+	w.detection(t, s2, mOther, brt(2026, time.July, 6, 9, 0), false, "")
+	w.detection(t, s2, mSpot, brt(2026, time.July, 6, 12, 0), true, "")
+
+	// not_linked pela campanha: s3 fora da campanha inteira (sinal so por health).
+	w.unlink(t, uuid.Nil, s3)
+	w.health(t, s3, "up", brt(2026, time.July, 7, 6, 0), -1)
+	w.detection(t, s3, mSpot, brt(2026, time.July, 7, 12, 0), true, "")
+
+	// other_material: no mesmo minuto o detector pegou OUTRO spot do cliente (aprovado).
+	w.detection(t, s1, mOther, brt(2026, time.July, 8, 15, 0), false, "")
+	w.detection(t, s1, mSpot, brt(2026, time.July, 8, 15, 2), true, "")
+
+	// station_silent: s4 deu sinal (health) mas nao teve deteccao automatica nenhuma no dia.
+	w.health(t, s4, "up", brt(2026, time.July, 9, 6, 0), -1)
+	w.detection(t, s4, mSpot, brt(2026, time.July, 9, 12, 0), true, "")
+
+	// never_matched: s1 detecta no dia, mas o mNever nunca casou em s1 no mes.
+	w.detection(t, s1, mSpot, brt(2026, time.July, 10, 8, 0), false, "")
+	w.detection(t, s1, mNever, brt(2026, time.July, 10, 12, 0), true, "")
+
+	// Controle 1: miss de verdade (material costuma casar em s1; nada perto).
+	w.detection(t, s1, mSpot, brt(2026, time.July, 10, 14, 0), true, "")
+
+	// Controle 2: o "irmao" perto foi REPROVADO pelo audit, entao nao desculpa.
+	w.detection(t, s1, mSpot, brt(2026, time.July, 11, 7, 0), false, "")
+	w.detection(t, s1, mOther, brt(2026, time.July, 11, 9, 0), false, "audit_rejected")
+	w.detection(t, s1, mSpot, brt(2026, time.July, 11, 9, 1), true, "")
+}
+
+func TestCovZ_Recompute_ExcusesFromNovemberReview(t *testing.T) {
+	w := covZSeed(t)
+	covZExcusesScenario(t, w)
+	repo := New(w.pool)
+	now := brt(2026, time.August, 7, 10, 0)
+
+	from, to := ClosedMonth(now)
+	_, err := repo.Recompute(w.ctx, from, to)
+	require.NoError(t, err)
+
+	got := w.totals(t, "2026-07-01", "2026-07-31")
+	got.Rows = 0
+	assert.Equal(t, covZTotals{Auto: 5, Miss: 2, Live: 1, NotLinked: 2, Other: 1, Silent: 1, NeverHit: 1}, got)
+
+	res, err := repo.Get(w.ctx, now, Filter{CampaignIDs: []uuid.UUID{w.camp}})
+	require.NoError(t, err)
+	c := res.Current
+	assert.Equal(t, int64(2), c.Miss)
+	assert.Equal(t, int64(1), c.LiveRead)
+	assert.Equal(t, int64(2), c.NotLinked)
+	assert.Equal(t, int64(1), c.OtherMaterial)
+	assert.Equal(t, int64(1), c.StationSilent)
+	assert.Equal(t, int64(1), c.NeverMatched)
+	assert.Equal(t, int64(8), c.ManualTotal, "miss + todas as desculpadas, novas inclusive")
+	require.NotNil(t, c.Pct)
+	assert.InDelta(t, 100.0*5/7, *c.Pct, 0.001, "as desculpadas novas tambem ficam fora da conta")
+}
+
+// O mes da tocada conta inteiro para never_matched, mesmo que a janela do
+// recompute comece no meio dele: a deteccao automatica do dia 2 tem de valer
+// para a manual do dia 20 recomputada sozinha.
+func TestCovZ_Recompute_NeverMatchedLooksAtTheWholeMonth(t *testing.T) {
+	w := covZSeed(t)
+	early := brt(2026, time.June, 1, 0, 0)
+	mSpot := w.material(t, "Spot Mes Inteiro", &early)
+	s1 := w.station(t, "Radio Mes Inteiro FM")
+	w.detection(t, s1, mSpot, brt(2026, time.July, 2, 10, 0), false, "")
+	w.detection(t, s1, mSpot, brt(2026, time.July, 20, 8, 0), false, "") // sinal no dia 20
+	w.detection(t, s1, mSpot, brt(2026, time.July, 20, 12, 0), true, "")
+
+	_, err := New(w.pool).Recompute(w.ctx, brt(2026, time.July, 20, 0, 0), brt(2026, time.July, 20, 0, 0))
+	require.NoError(t, err)
+	got := w.totals(t, "2026-07-20", "2026-07-20")
+	assert.Equal(t, 1, got.Miss)
+	assert.Equal(t, 0, got.NeverHit)
+}
+
 func TestCovZ_Recompute_ReplacesWindowAndKeepsOutside(t *testing.T) {
 	w := covZSeed(t)
 	covZJulyScenario(t, w)

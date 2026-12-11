@@ -114,6 +114,10 @@ func TestAssertividade_ParidadeComATela(t *testing.T) {
 	agora := time.Date(2026, 10, 15, 12, 0, 0, 0, time.UTC) // mês fechado = setembro; anterior = agosto
 	mcptest.Assertividade(t, ctx, pool, mcptest.Dia("2026-09-10"), camp, est, mat, 195, 5, 3)
 	mcptest.Assertividade(t, ctx, pool, mcptest.Dia("2026-08-10"), camp, est, mat, 90, 10, 0)
+	// As desculpas da revisão de nov/2026 chegam ao MCP com o mesmo número da tela.
+	_, err := pool.Exec(ctx, `UPDATE assertiveness_daily SET x_live_read = 1, x_not_linked = 2, x_other_material = 4,
+		x_station_silent = 6, x_never_matched = 7 WHERE campaign_id = $1 AND for_date = '2026-09-10'`, camp)
+	require.NoError(t, err)
 
 	h := &handlers.AssertivenessHandler{Repo: assertiveness.New(pool), NowFn: func() time.Time { return agora }}
 	var tela assertiveness.Result
@@ -129,7 +133,17 @@ func TestAssertividade_ParidadeComATela(t *testing.T) {
 	require.EqualValues(t, tela.Current.Miss, m["nao_detectadas"])
 	require.EqualValues(t, tela.Current.ManualTotal, m["manuais_total"])
 	require.EqualValues(t, 97.5, m["percentual"], "195 / (195 + 5)")
-	require.EqualValues(t, 3, m["manuais_desculpadas"].(map[string]any)["sem_fingerprint"])
+	desc := m["manuais_desculpadas"].(map[string]any)
+	require.EqualValues(t, 3, desc["sem_fingerprint"])
+	require.EqualValues(t, tela.Current.LiveRead, desc["leitura_ao_vivo"])
+	require.EqualValues(t, tela.Current.NotLinked, desc["fora_do_vinculo"])
+	require.EqualValues(t, tela.Current.OtherMaterial, desc["outro_spot_no_ar"])
+	require.EqualValues(t, tela.Current.StationSilent, desc["emissora_sem_deteccao_no_dia"])
+	require.EqualValues(t, tela.Current.NeverMatched, desc["material_nunca_reconhecido"])
+	require.EqualValues(t, 4, desc["outro_spot_no_ar"])
+	require.EqualValues(t, 7, desc["material_nunca_reconhecido"])
+	require.EqualValues(t, 5+3+1+2+4+6+7, m["manuais_total"], "miss + sem_fingerprint + as cinco desculpas novas")
+	require.EqualValues(t, 97.5, m["percentual"], "as desculpas novas não entram na conta")
 	require.NotNil(t, tela.Previous)
 	require.Equal(t, tela.Previous.Month, out["mes_anterior"].(map[string]any)["mes"])
 	require.EqualValues(t, *tela.Previous.Pct, out["mes_anterior"].(map[string]any)["percentual"])

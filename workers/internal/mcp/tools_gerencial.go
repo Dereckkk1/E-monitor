@@ -61,10 +61,15 @@ type mesAssertividade struct {
 	NaoDetectadas      int64    `json:"nao_detectadas"`
 	ManuaisTotal       int64    `json:"manuais_total"`
 	ManuaisDesculpadas struct {
-		Redigitadas      int64 `json:"redigitadas"`
-		SemFingerprint   int64 `json:"sem_fingerprint"`
-		StreamForaDoAr   int64 `json:"stream_fora_do_ar"`
-		SemMonitoramento int64 `json:"sem_monitoramento"`
+		Redigitadas              int64 `json:"redigitadas"`
+		SemFingerprint           int64 `json:"sem_fingerprint"`
+		StreamForaDoAr           int64 `json:"stream_fora_do_ar"`
+		SemMonitoramento         int64 `json:"sem_monitoramento"`
+		LeituraAoVivo            int64 `json:"leitura_ao_vivo"`
+		ForaDoVinculo            int64 `json:"fora_do_vinculo"`
+		OutroSpotNoAr            int64 `json:"outro_spot_no_ar"`
+		EmissoraSemDeteccaoNoDia int64 `json:"emissora_sem_deteccao_no_dia"`
+		MaterialNuncaReconhecido int64 `json:"material_nunca_reconhecido"`
 	} `json:"manuais_desculpadas"`
 }
 
@@ -76,7 +81,7 @@ type assertividadeDTO struct {
 	Ressalvas   []string          `json:"ressalvas"`
 }
 
-const ressalvaAssertividade = "Repita sempre o volume junto do percentual (ex.: \"97,5% — 5 não detectadas de 200\"): a métrica só enxerga miss REPORTADO (veiculação lançada à mão que o matcher deveria ter pego), então percentual alto com pouco volume não prova nada. A janela é sempre o último mês fechado (America/Sao_Paulo) e não aceita período: o mês em curso mente para cima, porque as manuais chegam depois. percentual null = sem veiculação no mês (não é 0% nem 100%); variacao_pp null = mês anterior sem base de comparação."
+const ressalvaAssertividade = "Repita sempre o volume junto do percentual (ex.: \"97,5% — 5 não detectadas de 200\"): a métrica só enxerga miss REPORTADO (veiculação lançada à mão que o matcher deveria ter pego), então percentual alto com pouco volume não prova nada. A janela é sempre o último mês fechado (America/Sao_Paulo) e não aceita período: o mês em curso mente para cima, porque as manuais chegam depois. percentual null = sem veiculação no mês (não é 0% nem 100%); variacao_pp null = mês anterior sem base de comparação. Três desculpas são ambíguas e devem ser citadas com o volume: sem_monitoramento, emissora_sem_deteccao_no_dia e material_nunca_reconhecido também cobrem um detector cego naquela emissora; fora_do_vinculo lê o vínculo de hoje, não o da data da tocada."
 
 // lerEscopo: cliente e campanhas opcionais (os filtros de escopo do
 // /management e do card de assertividade).
@@ -161,7 +166,9 @@ func registrarGerencial(s *sdk.Server, cfg ConfigServidor) {
 
 	ferramentaLeitura(s, cfg, "assertividade",
 		"Devolve a assertividade da detecção no último mês fechado (e no anterior): percentual de veiculações que o "+
-			"matcher pegou sozinho, quantas tiveram de ser lançadas à mão por erro nosso, as manuais desculpadas por motivo, "+
+			"matcher pegou sozinho, quantas tiveram de ser lançadas à mão por erro nosso, as manuais desculpadas por motivo "+
+			"(redigitada, sem fingerprint, stream fora do ar, sem monitoramento, leitura ao vivo, fora do vínculo, outro spot "+
+			"do cliente no ar, emissora sem detecção no dia, material nunca reconhecido na emissora), "+
 			"a variação em pontos percentuais e o link da Visão Gerencial. Filtros opcionais: cliente_id, campanha_ids. "+
 			"A armadilha: não aceita período e o percentual nunca se apresenta sem o volume.",
 		func(ctx context.Context, L *Leitura, in entradaAssertividade) (*sdk.CallToolResult, error) {
@@ -191,5 +198,10 @@ func mesAssertividadeDe(s assertiveness.Summary) mesAssertividade {
 	m.ManuaisDesculpadas.SemFingerprint = s.NoFingerprint
 	m.ManuaisDesculpadas.StreamForaDoAr = s.StreamDown
 	m.ManuaisDesculpadas.SemMonitoramento = s.Unmonitored
+	m.ManuaisDesculpadas.LeituraAoVivo = s.LiveRead
+	m.ManuaisDesculpadas.ForaDoVinculo = s.NotLinked
+	m.ManuaisDesculpadas.OutroSpotNoAr = s.OtherMaterial
+	m.ManuaisDesculpadas.EmissoraSemDeteccaoNoDia = s.StationSilent
+	m.ManuaisDesculpadas.MaterialNuncaReconhecido = s.NeverMatched
 	return m
 }
