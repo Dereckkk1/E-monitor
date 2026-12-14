@@ -57,6 +57,10 @@ type Deps struct {
 	// PostSaleHub: a porta do pós-venda unificado do hub (spec do hub
 	// 2026-11-23 §5). nil = as três rotas /hub/post-sale/* não existem.
 	PostSaleHub           *handlers.PostSaleHubHandler
+	// HubFailures: as falhas por mês × emissora × tipo, com a compensação
+	// cronológica, para a pauta do CS do hub (spec do hub 2026-12-14). nil =
+	// a rota /hub/campaigns/{campaignID}/failures-by-month não existe.
+	HubFailures           *handlers.HubFailuresHandler
 	Me                    *handlers.MeHandler
 	Reports               *handlers.ReportsHandler
 	Notifications         *handlers.NotificationsHandler
@@ -313,6 +317,14 @@ func NewRouter(d Deps) http.Handler {
 					r.Post("/post-sale/block", d.PostSaleHub.Block)
 					r.Get("/post-sale/consolidated.csv", d.PostSaleHub.ConsolidatedCSV)
 					r.Get("/post-sale/detailed.csv", d.PostSaleHub.DetailedCSV)
+				}
+				// ——— Falhas por mês para a pauta do CS (spec do hub 2026-12-14) ———
+				//
+				// `{campaignID}`: é o nome que HubFailuresHandler.ByMonth lê. O
+				// handler confere o cliente das claims contra o dono da campanha
+				// (404 anti-oráculo), como as outras rotas deste grupo.
+				if d.HubFailures != nil {
+					r.Get("/campaigns/{campaignID}/failures-by-month", d.HubFailures.ByMonth)
 				}
 			})
 		}

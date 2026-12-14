@@ -61,6 +61,8 @@ func routerComHub(t *testing.T) http.Handler {
 		Reports:           &handlers.ReportsHandler{},
 		// O pós-venda do hub (spec do hub 2026-11-23 §5).
 		PostSaleHub: &handlers.PostSaleHubHandler{},
+		// As falhas por mês para a pauta do CS (spec do hub 2026-12-14).
+		HubFailures: &handlers.HubFailuresHandler{},
 	})
 }
 
@@ -163,6 +165,8 @@ func caminhosDeLeitura(id string) []string {
 		// as do pós-venda (o POST do bloco tem teste próprio abaixo)
 		"/v1/internal/hub/post-sale/consolidated.csv?campaign_id=" + id + "&from=2026-10-01&to=2026-10-31",
 		"/v1/internal/hub/post-sale/detailed.csv?campaign_id=" + id + "&from=2026-10-01&to=2026-10-31",
+		// as falhas por mês da pauta do CS
+		"/v1/internal/hub/campaigns/" + id + "/failures-by-month",
 	}
 }
 
@@ -210,6 +214,8 @@ func TestRotasHub_AsRotasDeLeituraEstaoRegistradas(t *testing.T) {
 		"POST /v1/internal/hub/post-sale/block",
 		"GET /v1/internal/hub/post-sale/consolidated.csv",
 		"GET /v1/internal/hub/post-sale/detailed.csv",
+		// as falhas por mês da pauta do CS (spec do hub 2026-12-14)
+		"GET /v1/internal/hub/campaigns/{campaignID}/failures-by-month",
 	}
 	for _, e := range esperadas {
 		require.True(t, registradas[e], "rota não registrada no grupo /hub: %s", e)

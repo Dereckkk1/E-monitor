@@ -189,6 +189,14 @@ func dateOnly(t time.Time) string { return t.Format("2006-01-02") }
 // e não precisam disto.
 const failureHorizonClause = `dps.for_date < (now() AT TIME ZONE 'America/Sao_Paulo')::date`
 
+// cancelFreezeClause congela uma campanha CANCELADA no dia do cancelamento
+// (inclusive): a view daily_play_summary NÃO para sozinha depois de cancelled_at
+// (a migration 0044 só criou a coluna), então quem lê a view precisa deste
+// filtro, com `campaigns c` na query. Campanha não cancelada e cancelada legada
+// sem cancelled_at passam intactas. Mesma regra do DailySummaryRepo.
+const cancelFreezeClause = `(c.status <> 'cancelada' OR c.cancelled_at IS NULL
+       OR dps.for_date <= (c.cancelled_at AT TIME ZONE 'America/Sao_Paulo')::date)`
+
 // NOTE (Task 13, safe subset): ListForDate's Q3 and Get() still read the
 // daily_play_summary VIEW, not daily_play_summary_for(). Both queries have
 // NO lower bound on for_date (only failureHorizonClause caps the upper end),

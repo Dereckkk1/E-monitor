@@ -63,8 +63,7 @@ func (ds *DailySummaryRepo) ListByCampaign(ctx context.Context,
 		       dps.expected, dps.in_slot, dps.deficit, dps.bonus, dps.out_slot, dps.out_date
 		FROM daily_play_summary_for($2::date, $3::date, ARRAY[$1]::uuid[]) dps
 		JOIN campaigns c ON c.id = dps.campaign_id
-		WHERE (c.status <> 'cancelada' OR c.cancelled_at IS NULL
-		       OR dps.for_date <= (c.cancelled_at AT TIME ZONE 'America/Sao_Paulo')::date)
+		WHERE `+cancelFreezeClause+`
 		ORDER BY dps.station_id, dps.type_id, dps.for_date`,
 		campaignID, from, to)
 	if err != nil {

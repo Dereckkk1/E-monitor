@@ -742,6 +742,11 @@ func main() {
 		PostSale:              handlers.NewPostSaleHandler(postSaleSvc, logger),
 		PostSalePublic:        handlers.NewPostSalePublicHandler(postSaleSvc, logger),
 		PostSaleHub:           handlers.NewPostSaleHubHandler(postSaleSvc, logger),
+		HubFailures: &handlers.HubFailuresHandler{
+			Repo:   catalog.NewCampaignFailures(pool),
+			Portal: cfg.NotificationsBaseURL,
+			Log:    logger,
+		},
 		Me:                    handlers.NewMeHandler(usersRepo),
 		Reports:               &handlers.ReportsHandler{Detections: detections, CampaignRepo: campaigns, Pool: pool},
 		Insights:              handlers.NewInsightsHandler(catalog.NewInsights(pool)),
