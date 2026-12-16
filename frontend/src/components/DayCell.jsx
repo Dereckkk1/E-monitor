@@ -13,6 +13,8 @@ const OVERRIDE_BG = '#fef9c3'
  *  - onClick: (event) => void — fires when the badge area is clicked (opens popover in edit mode)
  *  - onIncrement, onDecrement: () => void — optional. When provided, hover shows +/- micro-buttons.
  *  - hint: string — tooltip
+ *  - situacao: string | null — frase da situação da falha vinda do hub (Sugestão
+ *    #44). Com déficit, desenha o (i) no canto superior esquerdo (F5).
  */
 export default function DayCell({
   expected = null, inSlot = null, deficit = null,
@@ -20,6 +22,7 @@ export default function DayCell({
   isOutsideRange = false,
   hasOverride = false, hasPendingDraft = false,
   onClick, onIncrement, onDecrement, hint,
+  situacao = null,
 }) {
   const [hovered, setHovered] = useState(false)
   const cellRef = useRef(null)
@@ -81,6 +84,31 @@ export default function DayCell({
           width: 4, height: 4, borderRadius: '50%',
           background: hasPendingDraft ? '#f59e0b' : '#b45309',
         }} />
+      )}
+
+      {/* (i) da situação da falha vinda do hub (Sugestão #44, F5): só na célula
+          que ainda mostra déficit. É marcador, não botão — o clique sobe para a
+          célula e abre a janela do dia, onde está a frase inteira. Canto
+          esquerdo porque o direito é do ponto de override. 10 px a 1 px da
+          borda: na linha mais baixa da grade (44 px, dois tipos dividindo a
+          emissora) os selos começam a 12,5 px do topo e, com 4+ selos, a 4 px
+          da esquerda — com 11 px a 2 px da borda o (i) os cobria em 0,5 px (R4;
+          e2e/situacao-da-falha.spec.js mede a folga). */}
+      {situacao && showDeficit && (
+        <span
+          role="img"
+          aria-label="Situação da falha"
+          title={situacao}
+          style={{
+            position: 'absolute', top: 1, left: 1,
+            width: 10, height: 10, borderRadius: 999,
+            border: '1px solid var(--c-label)', background: 'var(--c-surface)',
+            color: 'var(--c-label)',
+            display: 'flex', alignItems: 'center', justifyContent: 'center',
+            fontSize: 8, fontWeight: 700, fontStyle: 'italic', lineHeight: 1,
+            fontFamily: 'Georgia, serif',
+          }}
+        >i</span>
       )}
 
       {/* Badges (dimmed while hovering to make room for +/-) */}

@@ -4,6 +4,7 @@ import { indexStations, resolveStation } from '../utils/stationCatalog'
 import TypeIconPill from './TypeIconPill'
 import StationAvatar from './StationAvatar'
 import { parseLocalDate, enumerateVisibleDays } from '../utils/dates'
+import { resumoDaSituacao } from '../utils/hubFailureStatus'
 
 /**
  * Grid of station × material × day with distribution badges.
@@ -34,7 +35,8 @@ import { parseLocalDate, enumerateVisibleDays } from '../utils/dates'
  *                             // mas houve veiculação no período (ver
  *                             // utils/gridRows.js). Renderiza um selo discreto.
  *    }>
- *  - cellData: Map<key, {expected, in_slot, deficit, bonus, out_slot, out_date, hasOverride}>
+ *  - cellData: Map<key, {expected, in_slot, deficit, bonus, out_slot, out_date, hasOverride, hub_status?}>
+ *               (hub_status: a situação da falha vinda do hub — Sugestão #44; vira o (i))
  *               where key = `${stationId}|${materialId}|${dateISO}`
  *  - onCellClick?: (stationId, materialId, dateISO, rect) => void
  *  - mode: "edit" | "view"
@@ -317,6 +319,7 @@ export default function DistributionGrid({
                         isOutsideRange={isOutsideRange}
                         hasOverride={!!cell.hasOverride}
                         hasPendingDraft={!!cell.hasPendingDraft}
+                        situacao={mode === 'view' ? (resumoDaSituacao(cell.hub_status) || null) : null}
                         onClick={(e) => onCellClick?.(row.stationId, row.materialId, dateISO, e.currentTarget.getBoundingClientRect())}
                         onIncrement={onCellIncrement ? (rect) => onCellIncrement(row.stationId, row.materialId, dateISO, rect) : undefined}
                         onDecrement={onCellDecrement ? (rect) => onCellDecrement(row.stationId, row.materialId, dateISO, rect) : undefined}

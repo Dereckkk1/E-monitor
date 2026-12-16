@@ -5,9 +5,11 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"go.uber.org/zap"
 	"golang.org/x/crypto/bcrypt"
 
 	"radiocheck/internal/hub"
@@ -24,7 +26,8 @@ import (
 // `environment:` explícito do compose, que é justamente o que foi esquecido e
 // fez o SSO responder 503 em produção com o `.env` aparentemente certo (PR #8).
 //
-// **Os eventos implementados**: `post_sale.upsert` (espelho de pós-venda, 2026-12-10),
+// **Os eventos implementados**: `failure_status.replace` (situação das falhas,
+// Sugestão #44, 2026-12-16), `post_sale.upsert` (espelho de pós-venda, 2026-12-10),
 // `user.deactivate` (fatia 1),
 // `client.upsert` e `user.upsert` (fatia 2), `user.password_changed` (fatia 3).
 // O ramo `default` continua existindo para eventos que uma versão futura do hub
@@ -42,6 +45,9 @@ type HubSyncHandler struct {
 	// posVenda é o repositório do espelho de pós-venda (hubsync_posvenda.go); nil = um
 	// repositório próprio sobre o mesmo pool.
 	posVenda *postsale.Repo
+	// agora é o relógio do failure_status.replace (hubsync_falhas.go): snapshot_at
+	// à frente dele além da tolerância é recusado. nil = time.Now; os testes fixam.
+	agora func() time.Time
 }
 
 func NewHubSyncHandler(db *pgxpool.Pool, hc *hub.Client) *HubSyncHandler {
@@ -75,6 +81,13 @@ func (h *HubSyncHandler) responde(w http.ResponseWriter, externalID *string) {
 	_ = json.NewEncoder(w).Encode(syncResposta{OK: true, ExternalID: externalID})
 }
 
+// limiteCorpoSync é o teto do corpo de um evento do hub. Era 1 MiB; subiu para
+// 8 MiB com o `failure_status.replace` (2026-12-16), que traz a fotografia
+// INTEIRA de uma campanha — ~200 bytes por dia com falha, e uma campanha longa
+// com muitas emissoras passa de 1 MiB. A chave é conferida antes de ler o corpo,
+// então só o hub autenticado alcança este teto.
+const limiteCorpoSync = 8 << 20
+
 // Receive atende `POST /v1/internal/hub/sync`.
 func (h *HubSyncHandler) Receive(w http.ResponseWriter, r *http.Request) {
 	// A chave é conferida ANTES de ler o corpo. Um corpo mal formado vindo de
@@ -86,7 +99,17 @@ func (h *HubSyncHandler) Receive(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var env syncEnvelope
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&env); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, limiteCorpoSync)).Decode(&env); err != nil {
+		// Acima do teto é 413, não 400: "grande demais" e "torto" pedem consertos
+		// diferentes, e o aviso no log diz o tamanho (Content-Length; -1 se veio
+		// em chunks) e o limite.
+		var grande *http.MaxBytesError
+		if errors.As(err, &grande) {
+			zap.L().Warn("hub: corpo do /hub/sync acima do teto",
+				zap.Int64("content_length", r.ContentLength), zap.Int64("limite", grande.Limit))
+			http.Error(w, "payload_too_large", http.StatusRequestEntityTooLarge)
+			return
+		}
 		http.Error(w, "bad request", http.StatusBadRequest)
 		return
 	}
@@ -106,6 +129,8 @@ func (h *HubSyncHandler) Receive(w http.ResponseWriter, r *http.Request) {
 		h.trocarSenha(w, r, env)
 	case "post_sale.upsert":
 		h.upsertPosVenda(w, r, env)
+	case "failure_status.replace":
+		h.trocarSituacaoFalhas(w, r, env)
 	default:
 		// Evento que esta versão não implementa é ACEITO e ignorado.
 		//

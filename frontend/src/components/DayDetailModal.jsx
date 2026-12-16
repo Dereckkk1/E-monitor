@@ -10,6 +10,7 @@ import AudioPlayer from './AudioPlayer'
 import OverridePopover from './OverridePopover'
 import api from '../api/client'
 import { EVIDENCE_EXPIRED_MESSAGE } from '../utils/evidenceRetention'
+import HubFailureNote from './HubFailureNote'
 
 const CATEGORY_LABEL = {
   in_slot:  { label: 'Dentro da faixa programada', variant: 'green' },
@@ -224,7 +225,8 @@ function parseTimeFromName(name) {
  *  - dateISO: 'YYYY-MM-DD'
  *  - station: station object (for displaying name)
  *  - material: material object (for displaying title)
- *  - cellSummary: row from daily_play_summary view ({expected, in_slot, deficit, bonus, out_slot, out_date})
+ *  - cellSummary: row from daily_play_summary view ({expected, in_slot, deficit, bonus, out_slot, out_date,
+ *    hub_status}) — hub_status é a situação da falha vinda do hub (Sugestão #44), ou null/ausente
  *  - onClose: () => void
  */
 export default function DayDetailModal({
@@ -1496,6 +1498,10 @@ function DayPlan({ rules, override = null, dateISO, detections = [], cellSummary
 
       {/* Tira de saldo: só o não-zero */}
       <SaldoStrip s={eff} />
+
+      {/* Situação da falha vinda do hub (Sugestão #44): abaixo do "faltou", só
+          com déficit (F5), para todos os perfis — o cliente inclusive. */}
+      {(eff.deficit ?? 0) > 0 && <HubFailureNote status={cellSummary?.hub_status} />}
     </section>
   )
 }
