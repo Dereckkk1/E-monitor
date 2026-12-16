@@ -13,9 +13,11 @@ import { test, expect } from '@playwright/test'
 const SHOTS = process.env.E2E_SHOTS_DIR
 const ADMIN = { id: '00000000-0000-0000-0000-000000000009', name: 'QA Admin', email: 'qa@teste.local', role: 'admin', client_id: null, client_ids: [], is_active: true, created_at: '2026-01-01T00:00:00Z' }
 
-// Números de mentira, no formato que GET /assertiveness devolve.
+// Números de mentira, no formato que GET /assertiveness devolve. A plataforma
+// anterior é 0, como em todo mês de setembro/2026 em diante.
 const MES = {
   month: '2026-11', auto: 26841, manual_total: 523, miss: 251,
+  x_before_cutoff: 0,
   x_duplicate: 10, x_no_fingerprint: 34, x_stream_down: 55, x_unmonitored: 7,
   x_live_read: 33, x_not_linked: 27, x_other_material: 35, x_station_silent: 41, x_never_matched: 30,
   pct: 99.074,
@@ -25,7 +27,7 @@ function json(route, status, body) {
   return route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) })
 }
 
-async function montar(page) {
+async function montar(page, atual = MES, anterior = { ...MES, month: '2026-10', pct: 98.9 }) {
   await page.addInitScript((u) => {
     sessionStorage.setItem('rc_token', 'jwt.de.teste')
     sessionStorage.setItem('rc_user', JSON.stringify(u))
@@ -38,8 +40,8 @@ async function montar(page) {
     stations: [], recent_detections: [],
   }))
   await page.route('**/v1/internal/assertiveness*', r => json(r, 200, {
-    current: MES,
-    previous: { ...MES, month: '2026-10', pct: 98.9 },
+    current: atual,
+    previous: anterior,
     delta_pp: 0.174,
   }))
   await page.goto('/management')
@@ -71,12 +73,17 @@ test('o (i) abre a regra com os volumes do mês e fecha com Esc', async ({ page 
   ]) {
     await expect(b.locator('li', { hasText: texto })).toContainText(n)
   }
+  // Plataforma anterior 0: a linha não aparece (ver o teste seguinte).
+  await expect(b.locator('li', { hasText: 'Plataforma anterior' })).toHaveCount(0)
   await expect(b).toContainText('último mês fechado')
   await expect(b).toContainText('volume fica ao lado do percentual')
 
   // Inteiro na tela (o card tem overflow: hidden; o balão vai num portal), e
-  // sem rolagem por dentro: a última linha da regra também aparece.
-  expect(await b.evaluate(el => el.scrollHeight <= el.clientHeight)).toBe(true)
+  // sem rolagem por dentro: a última linha da regra também aparece. Mede DEPOIS
+  // da fonte do Google: com a fonte de reserva, mais larga, o texto quebra em
+  // mais linhas e o balão rola — era o flaky (também no master).
+  await page.evaluate(async () => { await document.fonts.ready })
+  await expect.poll(() => b.evaluate(el => el.scrollHeight <= el.clientHeight)).toBe(true)
   const caixa = await b.boundingBox()
   expect(caixa.x).toBeGreaterThanOrEqual(0)
   expect(caixa.y).toBeGreaterThanOrEqual(0)
@@ -87,6 +94,26 @@ test('o (i) abre a regra com os volumes do mês e fecha com Esc', async ({ page 
   await page.keyboard.press('Escape')
   await expect(balao(page)).toHaveCount(0)
   await expect(botao(page)).toBeFocused()
+})
+
+// A linha da plataforma anterior só aparece no mês que tem manual de antes de
+// 01/09/2026. No card real isso nunca acontece: ele mostra sempre o último mês
+// fechado (ClosedMonth no backend), já depois do corte — com ou sem recompute.
+// Aqui a API interceptada entrega agosto só para provar a regra de exibição; o
+// balde de verdade aparece no scripts/sql/assertividade.sql e num recompute
+// manual. SEM a asserção de rolagem aqui, de propósito: com a linha a mais o
+// balão passa ~13 px do teto em 1440×900 e rola por dentro, estouro aceito
+// num caso que o card real não mostra.
+test('a linha da plataforma anterior aparece só no mês que a tem', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  const agosto = { ...MES, month: '2026-08', manual_total: 535, x_before_cutoff: 12 }
+  await montar(page, agosto, { ...agosto, month: '2026-07', pct: 98.9 })
+
+  await botao(page).click()
+  const b = balao(page)
+  await expect(b).toBeVisible()
+  await expect(b).toContainText('Em agosto:')
+  await expect(b.locator('li', { hasText: 'Plataforma anterior (antes de 01/09/2026)' }).locator('strong')).toHaveText('12')
 })
 
 test('no celular o balão cabe na largura e fecha com toque fora', async ({ page }) => {

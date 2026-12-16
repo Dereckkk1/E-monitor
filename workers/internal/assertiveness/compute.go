@@ -21,6 +21,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"radiocheck/internal/calendar"
 )
 
 const (
@@ -33,11 +35,22 @@ const (
 	dupMinutes = 5
 )
 
+// PlatformCutoff é o corte da plataforma anterior (spec do hub
+// 2026-12-15-cs-falhas-a-confirmar-design §4.3): até 01/09/2026 a operação
+// conferia a veiculação em outra plataforma, e o déficit daquele período foi
+// lançado à mão de uma vez (cmd/passivo-plataforma-anterior). Manual com
+// detected_at antes disto é desculpada (before_cutoff), antes de todos os
+// outros baldes. Espelhado em scripts/sql/assertividade.sql (\set cutoff).
+var PlatformCutoff = time.Date(2026, time.September, 1, 0, 0, 0, 0, calendar.BR)
+
 type Repo struct {
 	pool *pgxpool.Pool
+	// cutoff é o PlatformCutoff. Só os testes o trocam (semCorte): o cenário
+	// dos outros baldes é de julho/2026, antes do corte.
+	cutoff time.Time
 }
 
-func New(pool *pgxpool.Pool) *Repo { return &Repo{pool: pool} }
+func New(pool *pgxpool.Pool) *Repo { return &Repo{pool: pool, cutoff: PlatformCutoff} }
 
 // Recompute apaga e regrava as linhas de [from, to] (inclusive, dias locais
 // America/Sao_Paulo). É idempotente de propósito: manual de uma tocada do dia 3
@@ -56,7 +69,7 @@ func (r *Repo) Recompute(ctx context.Context, from, to time.Time) (int64, error)
 		return 0, fmt.Errorf("delete window: %w", err)
 	}
 
-	tag, err := tx.Exec(ctx, insertSQL, from, to, graceSeconds, dupMinutes)
+	tag, err := tx.Exec(ctx, insertSQL, from, to, graceSeconds, dupMinutes, r.cutoff)
 	if err != nil {
 		return 0, fmt.Errorf("insert window: %w", err)
 	}
@@ -69,6 +82,9 @@ func (r *Repo) Recompute(ctx context.Context, from, to time.Time) (int64, error)
 // insertSQL espelha scripts/sql/assertividade.sql. A precedência dos baldes
 // importa, e cada um só é testado se nenhum anterior pegou a manual:
 //
+//  0. before_cutoff   — detected_at antes do PlatformCutoff ($5): plataforma
+//     anterior. Primeiro de todos: nenhuma regra abaixo diz algo sobre o
+//     período em que a conferência era em outra plataforma
 //  1. duplicate       — já detectada sozinha em ±5 min; operador redigitou
 //  2. no_fingerprint  — o material não estava no índice na hora da tocada
 //  3. stream_down     — a tocada cai numa janela de down da emissora
@@ -174,6 +190,7 @@ classified AS (
            (d.manual_at IS NULL) AS is_auto,
            CASE
              WHEN d.manual_at IS NULL THEN NULL
+             WHEN d.detected_at < $5::timestamptz THEN 'before_cutoff'
              WHEN EXISTS (
                     SELECT 1 FROM detections a
                      WHERE a.station_id    = d.station_id
@@ -249,7 +266,8 @@ classified AS (
 INSERT INTO assertiveness_daily (
     for_date, campaign_id, station_id, commercial_id,
     auto, miss, x_duplicate, x_no_fingerprint, x_stream_down, x_unmonitored,
-    x_live_read, x_not_linked, x_other_material, x_station_silent, x_never_matched)
+    x_live_read, x_not_linked, x_other_material, x_station_silent, x_never_matched,
+    x_before_cutoff)
 SELECT for_date, campaign_id, station_id, commercial_id,
        COUNT(*) FILTER (WHERE is_auto)::int,
        COUNT(*) FILTER (WHERE bucket = 'miss')::int,
@@ -261,6 +279,7 @@ SELECT for_date, campaign_id, station_id, commercial_id,
        COUNT(*) FILTER (WHERE bucket = 'not_linked')::int,
        COUNT(*) FILTER (WHERE bucket = 'other_material')::int,
        COUNT(*) FILTER (WHERE bucket = 'station_silent')::int,
-       COUNT(*) FILTER (WHERE bucket = 'never_matched')::int
+       COUNT(*) FILTER (WHERE bucket = 'never_matched')::int,
+       COUNT(*) FILTER (WHERE bucket = 'before_cutoff')::int
 FROM classified
 GROUP BY 1, 2, 3, 4`

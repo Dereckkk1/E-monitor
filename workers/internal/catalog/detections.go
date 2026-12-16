@@ -315,19 +315,11 @@ func (d *Detections) settleCellDay(ctx context.Context, q pgxQuerier, in CreateD
 		return categorizer.Settle(dayLocal, []categorizer.Play{newPlay}, cmp, nil, nil)[0], nil
 	}
 
-	rules, err := d.loadRulesForCell(ctx, q, in.CampaignID, *typeID, in.StationID)
+	cell, err := d.loadCellDaySettleInput(ctx, q, in.CampaignID, *typeID, in.StationID, dayLocal, dayEnd, replacingID)
 	if err != nil {
 		return categorizer.CatBonus, err
 	}
-	ov, err := d.loadOverrideForCell(ctx, q, in.CampaignID, *typeID, in.StationID, dayLocal)
-	if err != nil {
-		return categorizer.CatBonus, err
-	}
-
-	existing, err := d.loadCellDayPlays(ctx, q, in, *typeID, dayLocal, dayEnd, replacingID)
-	if err != nil {
-		return categorizer.CatBonus, err
-	}
+	existing := cell.existing
 
 	// Pré-condição 2 de Settle (ordem por detected_at, id): as gravadas vêm
 	// ordenadas do SQL e a nova é apenas ANEXADA — a ordenação estável do Settle
@@ -337,15 +329,12 @@ func (d *Detections) settleCellDay(ctx context.Context, q pgxQuerier, in CreateD
 	// é efetivamente aleatório: os dois motores podem discordar do empate em
 	// QUALQUER direção, não só nessa. Inalcançável na prática (o cooldown do
 	// matcher impede duas tocadas no mesmo segundo) e o recat converge.
-	plays := make([]categorizer.Play, 0, len(existing)+1)
-	for _, r := range existing {
-		plays = append(plays, categorizer.Play{DetectedAt: r.detectedAt, MaterialID: r.materialID})
-	}
+	plays := cell.plays(1)
 	if includeNewPlay {
 		plays = append(plays, newPlay)
 	}
 
-	cats := categorizer.Settle(dayLocal, plays, cmp, rules, ov)
+	cats := categorizer.Settle(dayLocal, plays, cmp, cell.rules, cell.override)
 
 	if err := d.rewriteCategories(ctx, q, in.CampaignID, existing, cats[:len(existing)],
 		dayLocal, dayEnd); err != nil {
@@ -383,6 +372,121 @@ func (d *Detections) ResettleCellDay(ctx context.Context,
 		return err
 	}
 	return tx.Commit(ctx)
+}
+
+// cellDaySettleInput é o que o fechamento de uma célula-dia lê do banco para
+// rodar o categorizer.Settle: TODAS as regras da célula, o override do dia e as
+// tocadas aprovadas já gravadas (com as categorias de agora). Montada num lugar
+// só (loadCellDaySettleInput) para o settleCellDay, que fecha e grava, e o
+// StaleCellDayCategories, que só confere, nunca divergirem.
+type cellDaySettleInput struct {
+	rules    []categorizer.Rule
+	override *categorizer.Override
+	existing []cellDayPlay
+}
+
+func (d *Detections) loadCellDaySettleInput(ctx context.Context, q pgxQuerier,
+	campaignID, typeID, stationID uuid.UUID, dayLocal, dayEnd time.Time,
+	replacingID *uuid.UUID) (cellDaySettleInput, error) {
+
+	rules, err := d.loadRulesForCell(ctx, q, campaignID, typeID, stationID)
+	if err != nil {
+		return cellDaySettleInput{}, err
+	}
+	ov, err := d.loadOverrideForCell(ctx, q, campaignID, typeID, stationID, dayLocal)
+	if err != nil {
+		return cellDaySettleInput{}, err
+	}
+	existing, err := d.loadCellDayPlays(ctx, q, campaignID, typeID, stationID, dayLocal, dayEnd, replacingID)
+	if err != nil {
+		return cellDaySettleInput{}, err
+	}
+	return cellDaySettleInput{rules: rules, override: ov, existing: existing}, nil
+}
+
+// plays devolve as tocadas gravadas como entrada do Settle, na ordem em que
+// vieram do SQL (detected_at, id — a pré-condição 2), com folga para `extra`
+// tocadas novas.
+func (c cellDaySettleInput) plays(extra int) []categorizer.Play {
+	out := make([]categorizer.Play, 0, len(c.existing)+extra)
+	for _, r := range c.existing {
+		out = append(out, categorizer.Play{DetectedAt: r.detectedAt, MaterialID: r.materialID})
+	}
+	return out
+}
+
+// stale diz o que o fechamento reescreveria nesta tocada gravada se o veredito
+// for cat: a projeção desta campanha (sempre que difere) e a tocada-base (só
+// quando a projeção é a canônica — a guarda do recatApplySQL). É a decisão do
+// rewriteCategories, e o StaleCellDayCategories a usa para conferir sem gravar.
+func (p cellDayPlay) stale(campaignID uuid.UUID, cat string) (proj, base bool) {
+	return p.projCategory != cat, p.baseCampaign == campaignID && p.baseCategory != cat
+}
+
+// StaleCategory é uma tocada gravada da célula-dia cuja categoria o fechamento
+// mudaria. Projection é a categoria gravada na projeção desta campanha (a que a
+// daily_play_summary e a grade leem); Base, a da tocada-base quando a projeção é
+// a canônica (vazia quando a base é de outra campanha — o fechamento não a
+// toca); Settled, a que o categorizer.Settle dá com as regras e o override de
+// agora.
+type StaleCategory struct {
+	DetectionID uuid.UUID
+	DetectedAt  time.Time
+	Projection  string
+	Base        string
+	Settled     string
+}
+
+// StaleCellDayCategories confere, SÓ LENDO, se o fechamento da célula-dia
+// (campanha, tipo, emissora, dia local SP de `day`) mudaria a categoria de
+// alguma tocada já gravada nela: roda o categorizer.Settle em memória sobre a
+// mesma entrada do settleCellDay (loadCellDaySettleInput) e compara com as
+// categorias gravadas pela mesma decisão do rewriteCategories. Vazio = a célula
+// está coerente com as regras de agora; qualquer item = a categoria gravada
+// está desatualizada (uma edição de regra cujo recat best-effort falhou, p.ex.),
+// em qualquer sentido, e a próxima tocada que fechar a célula vai reescrever
+// essas tocadas.
+//
+// Nada é gravado e nenhum lock é pedido: as leituras saem de uma transação
+// READ ONLY em REPEATABLE READ — um retrato só da célula (regras, override e
+// tocadas do mesmo instante) — e servem também num pool só leitura
+// (default_transaction_read_only). Quem decide gravar depois disto corre contra
+// quem mudar a célula no meio; o retrato vale para o instante da leitura.
+func (d *Detections) StaleCellDayCategories(ctx context.Context,
+	campaignID, typeID, stationID uuid.UUID, day time.Time) ([]StaleCategory, error) {
+
+	tx, err := d.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback(ctx)
+
+	dayLocal := dayStartSP(day)
+	dayEnd := dayLocal.AddDate(0, 0, 1)
+	var cmp categorizer.Campaign
+	if err := tx.QueryRow(ctx, `SELECT start_date, end_date FROM campaigns WHERE id = $1`, campaignID).
+		Scan(&cmp.StartDate, &cmp.EndDate); err != nil {
+		return nil, err
+	}
+	cell, err := d.loadCellDaySettleInput(ctx, tx, campaignID, typeID, stationID, dayLocal, dayEnd, nil)
+	if err != nil {
+		return nil, err
+	}
+	cats := categorizer.Settle(dayLocal, cell.plays(0), cmp, cell.rules, cell.override)
+
+	var out []StaleCategory
+	for i, p := range cell.existing {
+		proj, base := p.stale(campaignID, cats[i])
+		if !proj && !base {
+			continue
+		}
+		s := StaleCategory{DetectionID: p.id, DetectedAt: p.detectedAt, Projection: p.projCategory, Settled: cats[i]}
+		if p.baseCampaign == campaignID {
+			s.Base = p.baseCategory
+		}
+		out = append(out, s)
+	}
+	return out, nil
 }
 
 // dayStartSP devolve a meia-noite local SP do dia de `at` — a coordenada "dia"
@@ -655,8 +759,8 @@ type cellDayPlay struct {
 // fechamento é por campanha: uma projeção fan-out F-119 pertence a esta campanha
 // mesmo quando a tocada-base é de outra. As duas tabelas são particionadas por
 // detected_at, então AMBAS levam o recorte do dia pra podar partição.
-func (d *Detections) loadCellDayPlays(ctx context.Context, q pgxQuerier, in CreateDetectionInput,
-	typeID uuid.UUID, dayLocal, dayEnd time.Time, replacingID *uuid.UUID) ([]cellDayPlay, error) {
+func (d *Detections) loadCellDayPlays(ctx context.Context, q pgxQuerier,
+	campaignID, typeID, stationID uuid.UUID, dayLocal, dayEnd time.Time, replacingID *uuid.UUID) ([]cellDayPlay, error) {
 
 	rows, err := q.Query(ctx, `
 		SELECT d.id, d.detected_at, dc.commercial_id, dc.category, d.category, d.campaign_id
@@ -671,7 +775,7 @@ func (d *Detections) loadCellDayPlays(ctx context.Context, q pgxQuerier, in Crea
 		  AND ($6::uuid IS NULL OR d.id <> $6)
 		  AND `+ApprovedDetectionsFilter+`
 		ORDER BY d.detected_at, d.id`,
-		in.CampaignID, typeID, in.StationID, dayLocal, dayEnd, replacingID)
+		campaignID, typeID, stationID, dayLocal, dayEnd, replacingID)
 	if err != nil {
 		return nil, err
 	}
@@ -714,9 +818,7 @@ func (d *Detections) rewriteCategories(ctx context.Context, q pgxQuerier, campai
 	ats := make([]time.Time, 0, len(plays))
 	newCats := make([]string, 0, len(plays))
 	for i, p := range plays {
-		projStale := p.projCategory != cats[i]
-		baseStale := p.baseCampaign == campaignID && p.baseCategory != cats[i]
-		if !projStale && !baseStale {
+		if projStale, baseStale := p.stale(campaignID, cats[i]); !projStale && !baseStale {
 			continue
 		}
 		ids = append(ids, p.id)

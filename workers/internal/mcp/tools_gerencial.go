@@ -61,6 +61,7 @@ type mesAssertividade struct {
 	NaoDetectadas      int64    `json:"nao_detectadas"`
 	ManuaisTotal       int64    `json:"manuais_total"`
 	ManuaisDesculpadas struct {
+		PlataformaAnterior       int64 `json:"plataforma_anterior"`
 		Redigitadas              int64 `json:"redigitadas"`
 		SemFingerprint           int64 `json:"sem_fingerprint"`
 		StreamForaDoAr           int64 `json:"stream_fora_do_ar"`
@@ -167,7 +168,8 @@ func registrarGerencial(s *sdk.Server, cfg ConfigServidor) {
 	ferramentaLeitura(s, cfg, "assertividade",
 		"Devolve a assertividade da detecção no último mês fechado (e no anterior): percentual de veiculações que o "+
 			"matcher pegou sozinho, quantas tiveram de ser lançadas à mão por erro nosso, as manuais desculpadas por motivo "+
-			"(redigitada, sem fingerprint, stream fora do ar, sem monitoramento, leitura ao vivo, fora do vínculo, outro spot "+
+			"(plataforma anterior, isto é, veiculação (tocada) de antes de 01/09/2026; redigitada, sem fingerprint, stream fora do ar, "+
+			"sem monitoramento, leitura ao vivo, fora do vínculo, outro spot "+
 			"do cliente no ar, emissora sem detecção no dia, material nunca reconhecido na emissora), "+
 			"a variação em pontos percentuais e o link da Visão Gerencial. Filtros opcionais: cliente_id, campanha_ids. "+
 			"A armadilha: não aceita período e o percentual nunca se apresenta sem o volume.",
@@ -194,6 +196,7 @@ func registrarGerencial(s *sdk.Server, cfg ConfigServidor) {
 
 func mesAssertividadeDe(s assertiveness.Summary) mesAssertividade {
 	m := mesAssertividade{Mes: s.Month, Percentual: s.Pct, DetectadasSozinhas: s.Auto, NaoDetectadas: s.Miss, ManuaisTotal: s.ManualTotal}
+	m.ManuaisDesculpadas.PlataformaAnterior = s.BeforeCutoff
 	m.ManuaisDesculpadas.Redigitadas = s.Duplicate
 	m.ManuaisDesculpadas.SemFingerprint = s.NoFingerprint
 	m.ManuaisDesculpadas.StreamForaDoAr = s.StreamDown

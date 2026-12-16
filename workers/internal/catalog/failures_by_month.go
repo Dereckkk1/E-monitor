@@ -49,6 +49,9 @@ type MonthlyTypeRow struct {
 	LastCompensatedOn *string         `json:"last_compensated_on"`
 	FailureDays       []string        `json:"failure_days"`
 	BonusGift         int             `json:"bonus_gift"`
+	// Days: os dias deste mês com falha ou bônus (spec do hub 2026-12-15 §4.1);
+	// sempre array, nunca null.
+	Days []FailureDay `json:"days"`
 }
 
 type MonthlyStation struct {
@@ -184,11 +187,15 @@ func agrupaPorMes(rows []MonthTypeFailures, stations map[uuid.UUID]MonthlyStatio
 			v := r.LastCompensatedOn
 			last = &v
 		}
+		days := r.Days
+		if days == nil {
+			days = []FailureDay{} // o contrato com o hub: nunca null
+		}
 		months[mi].Stations[si].Types = append(months[mi].Stations[si].Types, MonthlyTypeRow{
 			Type: types[r.TypeID], Expected: r.Expected, InSlot: r.InSlot,
 			Failures: r.Failures, FailuresAbsent: r.FailuresAbsent, FailuresOffSlot: r.FailuresOffSlot,
 			Compensated: r.Compensated, Pending: r.Pending, LastCompensatedOn: last,
-			FailureDays: r.FailureDays, BonusGift: r.BonusGift,
+			FailureDays: r.FailureDays, BonusGift: r.BonusGift, Days: days,
 		})
 	}
 	pendentes := func(s MonthlyStation) int {

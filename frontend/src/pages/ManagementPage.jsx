@@ -82,8 +82,15 @@ const ICON_ASSERT = (
 
 /* As manuais que NÃO contam como falha, na ordem em que o backend as testa
    (workers/internal/assertiveness/compute.go). Com * as ambíguas: um detector
-   cego naquela emissora também cai nelas, por isso o volume fica à vista. */
+   cego naquela emissora também cai nelas, por isso o volume fica à vista.
+   O 4º campo marca a linha que só aparece com valor > 0: a plataforma anterior
+   é manual de antes de 01/09/2026, e o card mostra sempre o último mês fechado
+   (ClosedMonth no backend), que já é posterior ao corte. Na prática a linha
+   NUNCA aparece aqui, com ou sem recompute de junho–agosto: o balde aparece no
+   scripts/sql/assertividade.sql e num recompute manual. Sempre à vista, seria
+   uma linha de "0" permanente, e é ela que estoura o balão. */
 const ASSERT_EXCUSES = [
+  ['x_before_cutoff', 'Plataforma anterior (antes de 01/09/2026)', false, true],
   ['x_duplicate', 'Já tinha sido detectada (redigitada)'],
   ['x_no_fingerprint', 'Material ainda sem fingerprint na hora'],
   ['x_stream_down', 'Stream da emissora fora do ar'],
@@ -110,7 +117,7 @@ function AssertRule({ cur }) {
         Não contam como falha as lançadas à mão que o sistema não tinha como pegar{mes ? `. Em ${mes}:` : ':'}
       </p>
       <ul className="mg-rule-list">
-        {ASSERT_EXCUSES.map(([key, text, ambiguous]) => (
+        {ASSERT_EXCUSES.filter(([key, , , onlyIfAny]) => !onlyIfAny || (cur?.[key] ?? 0) > 0).map(([key, text, ambiguous]) => (
           <li key={key}>
             <span>{text}{ambiguous ? ' *' : ''}</span>
             <strong>{cur ? nf(cur[key]) : '—'}</strong>

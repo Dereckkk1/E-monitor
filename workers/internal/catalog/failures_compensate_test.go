@@ -1,6 +1,7 @@
 package catalog
 
 import (
+	"reflect"
 	"testing"
 
 	"github.com/google/uuid"
@@ -96,14 +97,16 @@ func TestCompensate_SoAMesmaEmissora(t *testing.T) {
 	}
 }
 
-// D8: a falha fica no mês dela, com a parte "fora do horário" do seu dia.
+// D8: a falha fica no mês dela, com a parte "fora do horário" do seu dia. O mês
+// do bônus que pagou tudo também sai (spec do hub 2026-12-15 §4.1), zerado nos
+// campos antigos e com o bônus em Days.
 func TestCompensate_FalhaFicaNoMesDela(t *testing.T) {
 	rows := CompensateByMonth([]FailureCell{
 		cmpCell(cmpStA, cmpSpot, "2026-11-30", 3, 0, 3, 1, 0),
 		cmpCell(cmpStA, cmpSpot, "2026-12-02", 2, 2, 0, 0, 1),
 	})
-	if len(rows) != 1 {
-		t.Fatalf("len(rows) = %d; want 1 (dezembro não tem falha nem sobra): %+v", len(rows), rows)
+	if len(rows) != 2 {
+		t.Fatalf("len(rows) = %d; want 2 (novembro com a falha, dezembro com o bônus): %+v", len(rows), rows)
 	}
 	r := cmpAchar(t, rows, "2026-11", cmpStA, cmpSpot)
 	if r.Failures != 3 || r.FailuresAbsent != 2 || r.FailuresOffSlot != 1 ||
@@ -112,6 +115,16 @@ func TestCompensate_FalhaFicaNoMesDela(t *testing.T) {
 	}
 	if len(r.FailureDays) != 1 || r.FailureDays[0] != "2026-11-30" {
 		t.Fatalf("FailureDays = %v", r.FailureDays)
+	}
+	if want := []FailureDay{{Day: "2026-11-30", Failures: 3, FailuresOffSlot: 1}}; !reflect.DeepEqual(r.Days, want) {
+		t.Fatalf("nov.Days = %+v; want %+v", r.Days, want)
+	}
+	dez := cmpAchar(t, rows, "2026-12", cmpStA, cmpSpot)
+	if dez.Failures != 0 || dez.Compensated != 0 || dez.Pending != 0 || dez.BonusGift != 0 {
+		t.Fatalf("dez: %+v", dez)
+	}
+	if want := []FailureDay{{Day: "2026-12-02", Bonus: 1}}; !reflect.DeepEqual(dez.Days, want) {
+		t.Fatalf("dez.Days = %+v; want %+v", dez.Days, want)
 	}
 }
 
@@ -171,9 +184,42 @@ func TestCompensate_Invariantes(t *testing.T) {
 		if r.Compensated+r.Pending != r.Failures {
 			t.Errorf("%+v: compensated+pending != failures", r)
 		}
-		if r.Failures == 0 && r.BonusGift == 0 {
-			t.Errorf("%+v: linha sem falha nem bonificação não deveria vir", r)
+		if len(r.Days) == 0 {
+			t.Errorf("%+v: linha sem dia com falha ou bônus não deveria vir", r)
 		}
+		falhas, fora := 0, 0
+		for i, d := range r.Days {
+			if d.Day[:7] != r.Month {
+				t.Errorf("%+v: dia %s fora do mês da linha", r, d.Day)
+			}
+			if i > 0 && r.Days[i-1].Day >= d.Day {
+				t.Errorf("%+v: Days fora de ordem", r)
+			}
+			if d.Failures == 0 && d.Bonus == 0 {
+				t.Errorf("%+v: dia sem falha nem bônus em Days", r)
+			}
+			falhas += d.Failures
+			fora += d.FailuresOffSlot
+		}
+		if falhas != r.Failures || fora != r.FailuresOffSlot {
+			t.Errorf("%+v: Days soma %d falhas e %d fora do horário; a linha diz %d e %d",
+				r, falhas, fora, r.Failures, r.FailuresOffSlot)
+		}
+	}
+	// Por emissora × tipo, somando todos os meses: cada unidade de bônus de Days
+	// ou pagou falha (Compensated, no mês da FALHA) ou sobrou (BonusGift, no mês
+	// do bônus) — nada some, nada é contado duas vezes.
+	type par struct{ st, typ uuid.UUID }
+	bonusDosDias, pagoOuSobra := map[par]int{}, map[par]int{}
+	for _, r := range rows {
+		k := par{r.StationID, r.TypeID}
+		for _, d := range r.Days {
+			bonusDosDias[k] += d.Bonus
+		}
+		pagoOuSobra[k] += r.BonusGift + r.Compensated
+	}
+	if !reflect.DeepEqual(bonusDosDias, pagoOuSobra) {
+		t.Errorf("bônus de Days por emissora × tipo %v != BonusGift + Compensated %v", bonusDosDias, pagoOuSobra)
 	}
 	// Linhas esperadas: out/A/spot, nov/A/spot, nov/A/ao vivo, nov/B/spot.
 	if len(rows) != 4 {
@@ -281,5 +327,61 @@ func TestCompensate_ForaDoHorarioLimitadoAoDeficit(t *testing.T) {
 	r := cmpAchar(t, rows, "2026-12", cmpStA, cmpSpot)
 	if r.FailuresOffSlot != 2 || r.FailuresAbsent != 0 {
 		t.Fatalf("got %+v", r)
+	}
+}
+
+// Os dias da linha (spec do hub 2026-12-15 §4.1): só os com falha ou bônus, em
+// ordem crescente; fora do horário limitado ao déficit; bônus nunca negativo e
+// INTEIRO (o de 26/11 pagou as duas falhas de 24/11 e continua 2 em Days).
+func TestCompensate_DiasDaLinha(t *testing.T) {
+	rows := CompensateByMonth([]FailureCell{
+		cmpCell(cmpStA, cmpSpot, "2026-11-26", 2, 2, 0, 0, 2),
+		cmpCell(cmpStA, cmpSpot, "2026-11-24", 2, 0, 2, 5, 0),
+		cmpCell(cmpStA, cmpSpot, "2026-11-25", 2, 2, 0, 3, 0),
+		cmpCell(cmpStA, cmpSpot, "2026-11-27", 1, 1, 0, 0, -1),
+	})
+	r := cmpAchar(t, rows, "2026-11", cmpStA, cmpSpot)
+	want := []FailureDay{
+		{Day: "2026-11-24", Failures: 2, FailuresOffSlot: 2},
+		{Day: "2026-11-26", Bonus: 2},
+	}
+	if !reflect.DeepEqual(r.Days, want) {
+		t.Fatalf("Days = %+v; want %+v", r.Days, want)
+	}
+	if r.Compensated != 2 || r.Pending != 0 || r.BonusGift != 0 {
+		t.Fatalf("campos antigos mudaram: %+v", r)
+	}
+}
+
+// O mês cujo bônus pagou TUDO (sem falha e sem sobra) agora sai: o hub refaz a
+// conta e precisa do bônus. Os campos antigos dele ficam zerados.
+func TestCompensate_MesSoComBonusQuePagouTudoAparece(t *testing.T) {
+	rows := CompensateByMonth([]FailureCell{
+		cmpCell(cmpStA, cmpSpot, "2026-11-28", 1, 0, 1, 0, 0),
+		cmpCell(cmpStA, cmpSpot, "2026-12-03", 1, 1, 0, 0, 1),
+	})
+	dez := cmpAchar(t, rows, "2026-12", cmpStA, cmpSpot)
+	if dez.Failures != 0 || dez.Compensated != 0 || dez.Pending != 0 || dez.BonusGift != 0 || dez.LastCompensatedOn != "" {
+		t.Fatalf("dez: %+v", dez)
+	}
+	if dez.FailureDays == nil || len(dez.FailureDays) != 0 {
+		t.Fatalf("dez.FailureDays = %#v; want [] não-nil", dez.FailureDays)
+	}
+	if want := []FailureDay{{Day: "2026-12-03", Bonus: 1}}; !reflect.DeepEqual(dez.Days, want) {
+		t.Fatalf("dez.Days = %+v; want %+v", dez.Days, want)
+	}
+}
+
+// Mês sem falha e sem bônus continua sem linha; Days nunca é nil.
+func TestCompensate_MesSemFalhaNemBonusNaoSai(t *testing.T) {
+	rows := CompensateByMonth([]FailureCell{
+		cmpCell(cmpStA, cmpSpot, "2026-11-30", 1, 0, 1, 0, 0),
+		cmpCell(cmpStA, cmpSpot, "2026-12-01", 2, 2, 0, 0, 0),
+	})
+	if len(rows) != 1 || rows[0].Month != "2026-11" {
+		t.Fatalf("rows = %+v; want só novembro", rows)
+	}
+	if rows[0].Days == nil {
+		t.Fatal("Days nil")
 	}
 }

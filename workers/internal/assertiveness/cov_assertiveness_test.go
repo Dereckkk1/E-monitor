@@ -70,7 +70,7 @@ func covZJulyScenario(t *testing.T, w *covZWorld) {
 func TestCovZ_Recompute_ClassifiesEveryBucket(t *testing.T) {
 	w := covZSeed(t)
 	covZJulyScenario(t, w)
-	repo := New(w.pool)
+	repo := semCorte(New(w.pool))
 
 	from, to := ClosedMonth(brt(2026, time.August, 7, 10, 0))
 	n, err := repo.Recompute(w.ctx, from, to)
@@ -147,7 +147,7 @@ func covZExcusesScenario(t *testing.T, w *covZWorld) {
 func TestCovZ_Recompute_ExcusesFromNovemberReview(t *testing.T) {
 	w := covZSeed(t)
 	covZExcusesScenario(t, w)
-	repo := New(w.pool)
+	repo := semCorte(New(w.pool))
 	now := brt(2026, time.August, 7, 10, 0)
 
 	from, to := ClosedMonth(now)
@@ -184,7 +184,7 @@ func TestCovZ_Recompute_NeverMatchedLooksAtTheWholeMonth(t *testing.T) {
 	w.detection(t, s1, mSpot, brt(2026, time.July, 20, 8, 0), false, "") // sinal no dia 20
 	w.detection(t, s1, mSpot, brt(2026, time.July, 20, 12, 0), true, "")
 
-	_, err := New(w.pool).Recompute(w.ctx, brt(2026, time.July, 20, 0, 0), brt(2026, time.July, 20, 0, 0))
+	_, err := semCorte(New(w.pool)).Recompute(w.ctx, brt(2026, time.July, 20, 0, 0), brt(2026, time.July, 20, 0, 0))
 	require.NoError(t, err)
 	got := w.totals(t, "2026-07-20", "2026-07-20")
 	assert.Equal(t, 1, got.Miss)
@@ -194,7 +194,7 @@ func TestCovZ_Recompute_NeverMatchedLooksAtTheWholeMonth(t *testing.T) {
 func TestCovZ_Recompute_ReplacesWindowAndKeepsOutside(t *testing.T) {
 	w := covZSeed(t)
 	covZJulyScenario(t, w)
-	repo := New(w.pool)
+	repo := semCorte(New(w.pool))
 	// Pega qualquer emissora/material do cenario para forjar linhas de fato.
 	var station, material uuid.UUID
 	require.NoError(t, w.pool.QueryRow(w.ctx,
@@ -219,7 +219,7 @@ func TestCovZ_Recompute_ReplacesWindowAndKeepsOutside(t *testing.T) {
 
 func TestCovZ_Recompute_DatabaseErrors(t *testing.T) {
 	w := covZSeed(t)
-	repo := New(w.pool)
+	repo := semCorte(New(w.pool))
 
 	cancelled, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -233,7 +233,7 @@ func TestCovZ_Recompute_DatabaseErrors(t *testing.T) {
 func TestCovZ_Get_SummaryAndTrend(t *testing.T) {
 	w := covZSeed(t)
 	covZJulyScenario(t, w)
-	repo := New(w.pool)
+	repo := semCorte(New(w.pool))
 	now := brt(2026, time.August, 7, 10, 0)
 
 	from, to := ClosedMonth(now)
@@ -275,7 +275,7 @@ func TestCovZ_Get_SummaryAndTrend(t *testing.T) {
 func TestCovZ_Get_Filters(t *testing.T) {
 	w := covZSeed(t)
 	covZJulyScenario(t, w)
-	repo := New(w.pool)
+	repo := semCorte(New(w.pool))
 	now := brt(2026, time.August, 7, 10, 0)
 	from, to := ClosedMonth(now)
 	_, err := repo.Recompute(w.ctx, from, to)
@@ -319,7 +319,7 @@ func TestCovZ_Get_Filters(t *testing.T) {
 func TestCovZ_Get_EmptyMonthHasNoPctAndNoDelta(t *testing.T) {
 	_, pool := covZPool(t)
 	// Janeiro/2020 nao tem nada: percentual e tendencia ausentes, volumes zerados.
-	res, err := New(pool).Get(context.Background(), brt(2020, time.February, 10, 10, 0), Filter{})
+	res, err := semCorte(New(pool)).Get(context.Background(), brt(2020, time.February, 10, 10, 0), Filter{})
 	require.NoError(t, err)
 	assert.Equal(t, "2020-01", res.Current.Month)
 	assert.Equal(t, int64(0), res.Current.Auto+res.Current.Miss+res.Current.ManualTotal)
@@ -351,7 +351,7 @@ func TestCovZ_NewScheduler_Defaults(t *testing.T) {
 func TestCovZ_Scheduler_Tick(t *testing.T) {
 	w := covZSeed(t)
 	covZJulyScenario(t, w)
-	repo := New(w.pool)
+	repo := semCorte(New(w.pool))
 
 	core, logs := observer.New(zap.InfoLevel)
 	s := NewScheduler(w.pool, repo, zap.New(core))
@@ -410,7 +410,7 @@ func TestCovZ_Recompute_InsertFailureRollsBackTheDelete(t *testing.T) {
 	})
 
 	from, to := ClosedMonth(brt(2026, time.August, 7, 10, 0))
-	_, err = New(w.pool).Recompute(w.ctx, from, to)
+	_, err = semCorte(New(w.pool)).Recompute(w.ctx, from, to)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "insert window")
 	assert.Equal(t, 77, w.totals(t, "2026-07-01", "2026-07-31").Auto,
@@ -418,7 +418,7 @@ func TestCovZ_Recompute_InsertFailureRollsBackTheDelete(t *testing.T) {
 
 	// O scheduler registra a falha em vez de derrubar o processo.
 	core, logs := observer.New(zap.ErrorLevel)
-	s := NewScheduler(w.pool, New(w.pool), zap.New(core))
+	s := NewScheduler(w.pool, semCorte(New(w.pool)), zap.New(core))
 	s.NowFn = func() time.Time { return brt(2026, time.August, 7, 10, 0) }
 	require.NotPanics(t, func() { s.tick(w.ctx) })
 	assert.Equal(t, 1, logs.FilterMessage("assertiveness: recompute falhou").Len())
@@ -427,7 +427,7 @@ func TestCovZ_Recompute_InsertFailureRollsBackTheDelete(t *testing.T) {
 func TestCovZ_Scheduler_TickAcquireFailure(t *testing.T) {
 	_, pool := covZPool(t)
 	core, logs := observer.New(zap.WarnLevel)
-	s := NewScheduler(pool, New(pool), zap.New(core))
+	s := NewScheduler(pool, semCorte(New(pool)), zap.New(core))
 	cancelled, cancel := context.WithCancel(context.Background())
 	cancel()
 	s.tick(cancelled)
@@ -436,7 +436,7 @@ func TestCovZ_Scheduler_TickAcquireFailure(t *testing.T) {
 
 func TestCovZ_Scheduler_RunTicksAndStops(t *testing.T) {
 	_, pool := covZPool(t)
-	s := NewScheduler(pool, New(pool), nil)
+	s := NewScheduler(pool, semCorte(New(pool)), nil)
 	s.Interval = 20 * time.Millisecond
 	var calls atomic.Int32
 	s.NowFn = func() time.Time {
@@ -458,4 +458,64 @@ func TestCovZ_Scheduler_RunTicksAndStops(t *testing.T) {
 	case <-time.After(20 * time.Second):
 		t.Fatal("Scheduler.Run nao terminou apos cancelar")
 	}
+}
+
+// Plataforma anterior (spec do hub 2026-12-15 §4.3): com o corte de produção
+// (01/09/2026), TODA manual do julho do cenário vira before_cutoff, ANTES de
+// qualquer outro balde — a redigitada, a "miss", as sem fingerprint, as de stream
+// caído e a sem sinal. A automática continua acerto.
+func TestCovZ_Recompute_BeforeCutoffComesFirst(t *testing.T) {
+	w := covZSeed(t)
+	covZJulyScenario(t, w)
+
+	from, to := ClosedMonth(brt(2026, time.August, 7, 10, 0))
+	_, err := New(w.pool).Recompute(w.ctx, from, to)
+	require.NoError(t, err)
+
+	assert.Equal(t, covZTotals{Auto: 2, Before: 8, Rows: 8}, w.totals(t, "2026-07-01", "2026-07-31"))
+}
+
+// O corte é meia-noite de 01/09 em São Paulo: 23h59 de 31/08 ainda é antes
+// (before_cutoff); 00h01 de 01/09 já segue a regra de sempre (aqui, miss: sinal
+// no dia, material que casa na emissora, nada por perto).
+func TestCovZ_Recompute_BeforeCutoffBoundaryInSaoPaulo(t *testing.T) {
+	w := covZSeed(t)
+	early := brt(2026, time.June, 1, 0, 0)
+	mSpot := w.material(t, "Spot Corte", &early)
+	s1 := w.station(t, "Radio Corte FM")
+	w.detection(t, s1, mSpot, brt(2026, time.August, 31, 8, 0), false, "")
+	w.detection(t, s1, mSpot, brt(2026, time.August, 31, 23, 59), true, "")
+	w.detection(t, s1, mSpot, brt(2026, time.September, 1, 8, 0), false, "")
+	w.detection(t, s1, mSpot, brt(2026, time.September, 1, 0, 1), true, "")
+
+	_, err := New(w.pool).Recompute(w.ctx, brt(2026, time.August, 31, 0, 0), brt(2026, time.September, 1, 0, 0))
+	require.NoError(t, err)
+
+	ago := w.totals(t, "2026-08-31", "2026-08-31")
+	assert.Equal(t, 1, ago.Before)
+	assert.Equal(t, 0, ago.Miss)
+	set := w.totals(t, "2026-09-01", "2026-09-01")
+	assert.Equal(t, 0, set.Before)
+	assert.Equal(t, 1, set.Miss)
+}
+
+// A plataforma anterior entra no total de manuais e fica FORA da conta, como as
+// outras desculpadas: julho inteiro é antes do corte, então 2 / (2 + 0) = 100%.
+func TestCovZ_Get_BeforeCutoffEntraNoTotalEForaDaConta(t *testing.T) {
+	w := covZSeed(t)
+	covZJulyScenario(t, w)
+	repo := New(w.pool)
+	now := brt(2026, time.August, 7, 10, 0)
+	from, to := ClosedMonth(now)
+	_, err := repo.Recompute(w.ctx, from, to)
+	require.NoError(t, err)
+
+	res, err := repo.Get(w.ctx, now, Filter{CampaignIDs: []uuid.UUID{w.camp}})
+	require.NoError(t, err)
+	c := res.Current
+	assert.Equal(t, int64(8), c.BeforeCutoff)
+	assert.Equal(t, int64(0), c.Miss)
+	assert.Equal(t, int64(8), c.ManualTotal, "a plataforma anterior entra no total de manuais")
+	require.NotNil(t, c.Pct)
+	assert.InDelta(t, 100.0, *c.Pct, 0.001, "e fica fora da conta")
 }

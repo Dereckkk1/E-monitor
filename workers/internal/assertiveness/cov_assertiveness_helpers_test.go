@@ -187,6 +187,7 @@ func (w *covZWorld) health(t *testing.T, station uuid.UUID, typ string, at time.
 type covZTotals struct {
 	Auto, Miss, Dup, NoFP, Down, Unmon       int
 	Live, NotLinked, Other, Silent, NeverHit int
+	Before                                   int
 	Rows                                     int
 }
 
@@ -199,14 +200,22 @@ func (w *covZWorld) totals(t *testing.T, from, to string) covZTotals {
 		       COALESCE(SUM(x_unmonitored),0),
 		       COALESCE(SUM(x_live_read),0), COALESCE(SUM(x_not_linked),0),
 		       COALESCE(SUM(x_other_material),0), COALESCE(SUM(x_station_silent),0),
-		       COALESCE(SUM(x_never_matched),0), COUNT(*)
+		       COALESCE(SUM(x_never_matched),0), COALESCE(SUM(x_before_cutoff),0), COUNT(*)
 		FROM assertiveness_daily
 		WHERE campaign_id=$1 AND for_date BETWEEN $2::date AND $3::date`, w.camp, from, to).
 		Scan(&x.Auto, &x.Miss, &x.Dup, &x.NoFP, &x.Down, &x.Unmon,
-			&x.Live, &x.NotLinked, &x.Other, &x.Silent, &x.NeverHit, &x.Rows))
+			&x.Live, &x.NotLinked, &x.Other, &x.Silent, &x.NeverHit, &x.Before, &x.Rows))
 	return x
 }
 
 func brt(y int, m time.Month, d, hh, mm int) time.Time {
 	return time.Date(y, m, d, hh, mm, 0, 0, calendar.BR)
+}
+
+// semCorte empurra o corte da plataforma anterior para 2000: os cenários dos
+// outros baldes são de julho/2026, antes do corte de produção (01/09/2026), e
+// com ele toda manual deles cairia em before_cutoff.
+func semCorte(r *Repo) *Repo {
+	r.cutoff = time.Date(2000, 1, 1, 0, 0, 0, 0, calendar.BR)
+	return r
 }

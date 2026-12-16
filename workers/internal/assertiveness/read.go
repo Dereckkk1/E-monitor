@@ -19,6 +19,7 @@ type Summary struct {
 	Auto          int64    `json:"auto"`
 	ManualTotal   int64    `json:"manual_total"`
 	Miss          int64    `json:"miss"`
+	BeforeCutoff  int64    `json:"x_before_cutoff"` // plataforma anterior (antes de 01/09/2026)
 	Duplicate     int64    `json:"x_duplicate"`
 	NoFingerprint int64    `json:"x_no_fingerprint"`
 	StreamDown    int64    `json:"x_stream_down"`
@@ -102,7 +103,8 @@ func (r *Repo) summarize(ctx context.Context, from, to time.Time, f Filter) (Sum
 		       COALESCE(SUM(a.x_not_linked), 0)::bigint,
 		       COALESCE(SUM(a.x_other_material), 0)::bigint,
 		       COALESCE(SUM(a.x_station_silent), 0)::bigint,
-		       COALESCE(SUM(a.x_never_matched), 0)::bigint
+		       COALESCE(SUM(a.x_never_matched), 0)::bigint,
+		       COALESCE(SUM(a.x_before_cutoff), 0)::bigint
 		FROM assertiveness_daily a
 		WHERE a.for_date >= $1::date AND a.for_date <= $2::date
 		  AND ($3::uuid IS NULL OR EXISTS (
@@ -111,13 +113,15 @@ func (r *Repo) summarize(ctx context.Context, from, to time.Time, f Filter) (Sum
 		  AND ($4::uuid[] = '{}' OR a.campaign_id = ANY($4))`,
 		from, to, f.ClientID, ids,
 	).Scan(&s.Auto, &s.Miss, &s.Duplicate, &s.NoFingerprint, &s.StreamDown, &s.Unmonitored,
-		&s.LiveRead, &s.NotLinked, &s.OtherMaterial, &s.StationSilent, &s.NeverMatched)
+		&s.LiveRead, &s.NotLinked, &s.OtherMaterial, &s.StationSilent, &s.NeverMatched,
+		&s.BeforeCutoff)
 	if err != nil {
 		return s, err
 	}
 
 	s.ManualTotal = s.Miss + s.Duplicate + s.NoFingerprint + s.StreamDown + s.Unmonitored +
-		s.LiveRead + s.NotLinked + s.OtherMaterial + s.StationSilent + s.NeverMatched
+		s.LiveRead + s.NotLinked + s.OtherMaterial + s.StationSilent + s.NeverMatched +
+		s.BeforeCutoff
 	if den := s.Auto + s.Miss; den > 0 {
 		pct := 100 * float64(s.Auto) / float64(den)
 		s.Pct = &pct

@@ -115,8 +115,10 @@ func TestAssertividade_ParidadeComATela(t *testing.T) {
 	mcptest.Assertividade(t, ctx, pool, mcptest.Dia("2026-09-10"), camp, est, mat, 195, 5, 3)
 	mcptest.Assertividade(t, ctx, pool, mcptest.Dia("2026-08-10"), camp, est, mat, 90, 10, 0)
 	// As desculpas da revisão de nov/2026 chegam ao MCP com o mesmo número da tela.
+	// x_before_cutoff forjado num dia depois do corte: aqui só se prova que a
+	// leitura soma a coluna e o MCP a repete (a regra do balde é do recompute).
 	_, err := pool.Exec(ctx, `UPDATE assertiveness_daily SET x_live_read = 1, x_not_linked = 2, x_other_material = 4,
-		x_station_silent = 6, x_never_matched = 7 WHERE campaign_id = $1 AND for_date = '2026-09-10'`, camp)
+		x_station_silent = 6, x_never_matched = 7, x_before_cutoff = 8 WHERE campaign_id = $1 AND for_date = '2026-09-10'`, camp)
 	require.NoError(t, err)
 
 	h := &handlers.AssertivenessHandler{Repo: assertiveness.New(pool), NowFn: func() time.Time { return agora }}
@@ -142,7 +144,10 @@ func TestAssertividade_ParidadeComATela(t *testing.T) {
 	require.EqualValues(t, tela.Current.NeverMatched, desc["material_nunca_reconhecido"])
 	require.EqualValues(t, 4, desc["outro_spot_no_ar"])
 	require.EqualValues(t, 7, desc["material_nunca_reconhecido"])
-	require.EqualValues(t, 5+3+1+2+4+6+7, m["manuais_total"], "miss + sem_fingerprint + as cinco desculpas novas")
+	require.EqualValues(t, tela.Current.BeforeCutoff, desc["plataforma_anterior"])
+	require.EqualValues(t, 8, desc["plataforma_anterior"])
+	require.EqualValues(t, 5+3+1+2+4+6+7+8, m["manuais_total"],
+		"miss + sem_fingerprint + as cinco desculpas de nov/2026 + a plataforma anterior")
 	require.EqualValues(t, 97.5, m["percentual"], "as desculpas novas não entram na conta")
 	require.NotNil(t, tela.Previous)
 	require.Equal(t, tela.Previous.Month, out["mes_anterior"].(map[string]any)["mes"])

@@ -2,6 +2,7 @@ package catalog
 
 import (
 	"encoding/json"
+	"reflect"
 	"sort"
 	"strings"
 	"testing"
@@ -75,6 +76,12 @@ func TestCampaignFailures_ByMonth_CompensaDepois(t *testing.T) {
 	}
 	if len(l.FailureDays) != 1 || l.FailureDays[0] != diaA {
 		t.Fatalf("failure_days = %v; want [%s]", l.FailureDays, diaA)
+	}
+	// Os dias (contrato com o hub, spec 2026-12-15 §4.1): A com a falha e a parte
+	// fora do horário; B com o bônus inteiro, mesmo tendo pago a falha de A.
+	wantDias := []FailureDay{{Day: diaA, Failures: 2, FailuresOffSlot: 1}, {Day: diaB, Bonus: 1}}
+	if !reflect.DeepEqual(l.Days, wantDias) {
+		t.Fatalf("days = %+v; want %+v", l.Days, wantDias)
 	}
 }
 
@@ -213,6 +220,9 @@ func TestAgrupaPorMes_OrdemENulos(t *testing.T) {
 	if alfa.Types[0].LastCompensatedOn != nil {
 		t.Fatalf("last_compensated_on vazio devia ser nil")
 	}
+	if d := alfa.Types[0].Days; d == nil || len(d) != 0 {
+		t.Fatalf("days de linha sem Days = %#v; want [] não-nil (o JSON nunca leva null)", d)
+	}
 	if l := got[0].Stations[0].Types[0].LastCompensatedOn; l == nil || *l != "2026-11-09" {
 		t.Fatalf("last_compensated_on = %v", l)
 	}
@@ -228,7 +238,8 @@ func TestMonthlyResult_JSONGolden(t *testing.T) {
 			Station: MonthlyStationInfo{ID: id, Name: "S", Dial: "99.9 FM", City: "Cidade", State: "SP"},
 			Types: []MonthlyTypeRow{{Type: MonthlyTypeInfo{ID: id, Name: "T"}, Expected: 3, InSlot: 1,
 				Failures: 2, FailuresAbsent: 1, FailuresOffSlot: 1, Compensated: 1, Pending: 1,
-				LastCompensatedOn: ptrS("2026-11-05"), FailureDays: []string{"2026-11-03"}, BonusGift: 0}},
+				LastCompensatedOn: ptrS("2026-11-05"), FailureDays: []string{"2026-11-03"}, BonusGift: 0,
+				Days: []FailureDay{{Day: "2026-11-03", Failures: 2, FailuresOffSlot: 1}, {Day: "2026-11-05", Bonus: 1}}}},
 		}}}},
 	}
 	b, err := json.Marshal(res)
@@ -238,7 +249,8 @@ func TestMonthlyResult_JSONGolden(t *testing.T) {
 	want := `{"campaign":{"id":"00000000-0000-0000-0000-000000000001","name":"C","start_date":"2026-11-01","end_date":"2026-11-30","state":"active","hub_code":"EH-ABC123"},` +
 		`"computed_until":"2026-11-20","months":[{"month":"2026-11","stations":[{"station":{"id":"00000000-0000-0000-0000-000000000001","name":"S","dial":"99.9 FM","city":"Cidade","state":"SP"},` +
 		`"types":[{"type":{"id":"00000000-0000-0000-0000-000000000001","name":"T"},"expected":3,"in_slot":1,"failures":2,"failures_absent":1,"failures_off_slot":1,"compensated":1,"pending":1,` +
-		`"last_compensated_on":"2026-11-05","failure_days":["2026-11-03"],"bonus_gift":0}]}]}],"links":{"screen":null}}`
+		`"last_compensated_on":"2026-11-05","failure_days":["2026-11-03"],"bonus_gift":0,` +
+		`"days":[{"day":"2026-11-03","failures":2,"failures_off_slot":1,"bonus":0},{"day":"2026-11-05","failures":0,"failures_off_slot":0,"bonus":1}]}]}]}],"links":{"screen":null}}`
 	if string(b) != want {
 		t.Fatalf("json =\n%s\nwant\n%s", b, want)
 	}
@@ -249,8 +261,8 @@ func TestMonthlyResult_JSONGolden(t *testing.T) {
 	if !strings.Contains(string(empty), `"months":[]`) {
 		t.Fatalf("months vazio = %s", empty)
 	}
-	e2, _ := json.Marshal(MonthlyMonth{Month: "x", Stations: []MonthlyStation{{Types: []MonthlyTypeRow{{FailureDays: []string{}}}}}})
-	if !strings.Contains(string(e2), `"failure_days":[]`) {
-		t.Fatalf("failure_days = %s", e2)
+	e2, _ := json.Marshal(MonthlyMonth{Month: "x", Stations: []MonthlyStation{{Types: []MonthlyTypeRow{{FailureDays: []string{}, Days: []FailureDay{}}}}}})
+	if !strings.Contains(string(e2), `"failure_days":[]`) || !strings.Contains(string(e2), `"days":[]`) {
+		t.Fatalf("vazios = %s", e2)
 	}
 }

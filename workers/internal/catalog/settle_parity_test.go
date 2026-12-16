@@ -400,9 +400,7 @@ func (r *parityRun) goVerdicts(t *testing.T) map[uuid.UUID]string {
 		require.NoError(t, err)
 		ov, err := det.loadOverrideForCell(f.ctx, f.pool, r.campID, c.typeID, c.station, dayLocal)
 		require.NoError(t, err)
-		plays, err := det.loadCellDayPlays(f.ctx, f.pool,
-			CreateDetectionInput{CampaignID: r.campID, StationID: c.station},
-			c.typeID, dayLocal, dayEnd, nil)
+		plays, err := det.loadCellDayPlays(f.ctx, f.pool, r.campID, c.typeID, c.station, dayLocal, dayEnd, nil)
 		require.NoError(t, err)
 		if len(plays) == 0 {
 			continue // célula só com linhas fora do conjunto aprovado
