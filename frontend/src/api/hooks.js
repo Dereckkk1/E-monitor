@@ -101,6 +101,23 @@ export function useUpdateStation() {
     },
   })
 }
+
+// Contatos de cobrança da emissora (Sugestão #43 do hub): Para, Cc e telefones.
+// Rota própria — o PUT /stations/{id} reescreve o cadastro inteiro.
+export function useStationBillingContacts(id) {
+  return useQuery({
+    queryKey: ['stations', id, 'billing-contacts'],
+    queryFn: () => api.get(`/stations/${id}/billing-contacts`).then(r => r.data),
+    enabled: !!id,
+  })
+}
+export function useUpdateStationBillingContacts() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: ({ id, ...body }) => api.put(`/stations/${id}/billing-contacts`, body).then(r => r.data),
+    onSuccess: (_, vars) => qc.invalidateQueries({ queryKey: ['stations', vars.id, 'billing-contacts'] }),
+  })
+}
 // Conexão (etapa do wizard) — testa ping/stream/worker de uma emissora.
 // Não invalida cache: resultado é efêmero (vive no estado da ConnectionStep).
 export function useStationConnectionTest() {

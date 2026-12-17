@@ -61,6 +61,18 @@ type Deps struct {
 	// cronológica, para a pauta do CS do hub (spec do hub 2026-12-14). nil =
 	// a rota /hub/campaigns/{campaignID}/failures-by-month não existe.
 	HubFailures           *handlers.HubFailuresHandler
+
+	// StationBillingContacts: os contatos de cobrança da emissora (Para, Cc,
+	// telefones) do bloco da /stations/:id/edit (Sugestão #43, spec do hub
+	// 2026-12-16-cobranca-emissoras-design §5.2). nil = as rotas não existem.
+	StationBillingContacts *handlers.StationBillingContactsHandler
+
+	// HubBilling: o contexto da cobrança semanal às emissoras (spec do hub
+	// 2026-12-16-cobranca-emissoras-design §5.3): contato, spots e faixas dos
+	// dias cobrados. nil = a rota /hub/campaigns/{campaignID}/billing-context
+	// não existe.
+	HubBilling *handlers.HubBillingHandler
+
 	Me                    *handlers.MeHandler
 	Reports               *handlers.ReportsHandler
 	Notifications         *handlers.NotificationsHandler
@@ -326,6 +338,17 @@ func NewRouter(d Deps) http.Handler {
 				if d.HubFailures != nil {
 					r.Get("/campaigns/{campaignID}/failures-by-month", d.HubFailures.ByMonth)
 				}
+
+				// ——— O contexto da cobrança às emissoras (spec do hub 2026-12-16) ———
+				//
+				// POST porque leva a lista de (emissora, tipo, dias); não grava nada.
+				// `{campaignID}`: é o nome que HubBillingHandler.Context lê. O handler
+				// confere o cliente das claims contra o dono da campanha (404
+				// anti-oráculo). Os contatos são catálogo (como /stations), não dado
+				// de cliente.
+				if d.HubBilling != nil {
+					r.Post("/campaigns/{campaignID}/billing-context", d.HubBilling.Context)
+				}
 			})
 		}
 		if d.Welcome != nil {
@@ -470,6 +493,13 @@ func NewRouter(d Deps) http.Handler {
 				r.Get("/stations/{id}/threshold", d.Stations.GetThreshold)
 				r.Patch("/stations/{id}/stream-url", d.Stations.UpdateStreamURL)
 				r.Post("/stations/{id}/connection-test", d.Stations.ConnectionTest)
+				// Contatos de cobrança (Sugestão #43): leitura e escrita aqui, não
+				// no subgrupo A — é dado interno, o cliente não vê. Rota própria:
+				// o PUT /stations/{id} reescreve o cadastro inteiro.
+				if d.StationBillingContacts != nil {
+					r.Get("/stations/{id}/billing-contacts", d.StationBillingContacts.Get)
+					r.Put("/stations/{id}/billing-contacts", d.StationBillingContacts.Put)
+				}
 
 				// Visão Gerencial — painel da operação inteira (cross-campanha,
 				// cross-cliente). Admin/operator-only (sem scope de viewer): por

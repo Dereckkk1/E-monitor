@@ -132,12 +132,25 @@ type campanhaNaEmissora struct {
 	Fim      string `json:"fim"`
 }
 
+// contatosCobranca: os contatos que o hub usa na cobrança semanal das falhas
+// (Sugestão #43). Listas nunca nulas; origem null = nunca cadastrado.
+type contatosCobranca struct {
+	Para         []string `json:"para"`
+	Cc           []string `json:"cc"`
+	Telefones    []string `json:"telefones"`
+	Origem       *string  `json:"origem"` // planilha | tela
+	AtualizadoEm *string  `json:"atualizado_em"`
+}
+
+const ressalvaSemPara = "Sem e-mail no Para: a emissora não recebe a cobrança semanal do hub."
+
 type saidaObterEmissora struct {
 	Emissora         emissoraDTO          `json:"emissora"`
 	Perfil           *perfilEmissora      `json:"perfil"`
 	Anatel           anatelDTO            `json:"anatel"`
 	CidadesNoAlcance cidadesNoAlcance     `json:"cidades_no_alcance"`
 	Campanhas        []campanhaNaEmissora `json:"campanhas"`
+	ContatosCobranca contatosCobranca     `json:"contatos_cobranca"`
 	Ressalvas        []string             `json:"ressalvas"`
 }
 
@@ -220,6 +233,16 @@ func lerEmissoraCompleta(ctx context.Context, L *Leitura, st *catalog.Station) (
 			})
 		}
 	}
+	cc, err := L.ContatosCobranca.Get(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	out.ContatosCobranca = contatosCobranca{
+		Para: cc.To, Cc: cc.Cc, Telefones: cc.Phones, Origem: cc.Source, AtualizadoEm: instanteOpc(cc.UpdatedAt),
+	}
+	if len(cc.To) == 0 {
+		out.Ressalvas = append(out.Ressalvas, ressalvaSemPara)
+	}
 	return out, nil
 }
 
@@ -253,7 +276,7 @@ func registrarEmissoras(s *sdk.Server, cfg ConfigServidor) {
 	ferramentaLeitura(s, cfg, "obter_emissora",
 		"Devolve uma emissora: cadastro, perfil (categorias, audiência, site, razão social), a classe Anatel com o contorno "+
 			"protegido e o alcance (transbordo), as cidades no alcance (as 100 mais próximas + o total) e as campanhas ativas "+
-			"ou programadas nela. A armadilha: raio null é indeterminado, não zero. Nunca invente o emissora_id.",
+			"ou programadas nela, e os contatos de cobrança (para, cc, telefones) que o hub usa na cobrança semanal — o email_comercial do perfil NÃO é o da cobrança. A armadilha: raio null é indeterminado, não zero. Nunca invente o emissora_id.",
 		func(ctx context.Context, L *Leitura, in entradaEmissora) (*sdk.CallToolResult, error) {
 			id, err := uuid.Parse(in.EmissoraID)
 			if err != nil {

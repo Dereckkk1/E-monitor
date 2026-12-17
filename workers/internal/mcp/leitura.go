@@ -33,19 +33,21 @@ type Leitura struct {
 	Materiais         *catalog.Materials
 	TiposMaterial     *catalog.MaterialTypes
 	Emissoras         *catalog.Stations
-	Veiculacoes       *catalog.Detections
-	Grade             *catalog.DailySummaryRepo
-	Notificacoes      *catalog.Notifications
-	Usuarios          *users.Repo
-	BoasVindas        *welcome.Repo
-	Insights          *catalog.Insights
-	Gerencial         *catalog.ManagementOverview
-	Assertividade     *assertiveness.Repo
-	MapaAoVivo        *catalog.LiveMap
-	FalhasEmissoras   *catalog.StationFailures
-	FalhasCampanhas   *catalog.CampaignFailures
-	FalhasPorDia      *catalog.FailuresDaily
-	PosVenda          *postsale.Repo
+	// ContatosCobranca: Para, Cc e telefones da cobrança semanal do hub (Sugestão #43).
+	ContatosCobranca *catalog.BillingContactsRepo
+	Veiculacoes      *catalog.Detections
+	Grade            *catalog.DailySummaryRepo
+	Notificacoes     *catalog.Notifications
+	Usuarios         *users.Repo
+	BoasVindas       *welcome.Repo
+	Insights         *catalog.Insights
+	Gerencial        *catalog.ManagementOverview
+	Assertividade    *assertiveness.Repo
+	MapaAoVivo       *catalog.LiveMap
+	FalhasEmissoras  *catalog.StationFailures
+	FalhasCampanhas  *catalog.CampaignFailures
+	FalhasPorDia     *catalog.FailuresDaily
+	PosVenda         *postsale.Repo
 	// Auditoria: o que o MCP gravou no audit_log (auditoria_mcp).
 	Auditoria *auditoria.Repo
 	// Workers: o supervisor da API, para "monitorando agora". nil fora da API
@@ -79,6 +81,7 @@ func NovaLeitura(pool *pgxpool.Pool) *Leitura {
 		Materiais:         catalog.NewMaterials(pool),
 		TiposMaterial:     catalog.NewMaterialTypes(pool),
 		Emissoras:         catalog.NewStations(pool),
+		ContatosCobranca:  catalog.NewBillingContacts(pool),
 		Veiculacoes:       catalog.NewDetections(pool),
 		Grade:             catalog.NewDailySummary(pool),
 		Notificacoes:      catalog.NewNotifications(pool),

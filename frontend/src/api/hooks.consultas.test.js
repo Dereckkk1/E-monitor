@@ -50,6 +50,12 @@ const CONSULTAS = [
     rota: 'GET /stations/s1', resposta: { id: 's1', name: 'Rádio Teste FM' }, esperado: { id: 's1', name: 'Rádio Teste FM' },
   },
   {
+    nome: 'useStationBillingContacts', useHook: () => H.useStationBillingContacts('s1'),
+    rota: 'GET /stations/s1/billing-contacts',
+    resposta: { station_id: 's1', to: ['opec@radio.test'], cc: [], phones: [], source: 'tela', updated_at: null, updated_by: null },
+    esperado: { station_id: 's1', to: ['opec@radio.test'], cc: [], phones: [], source: 'tela', updated_at: null, updated_by: null },
+  },
+  {
     nome: 'useClients (desembrulha data)', useHook: () => H.useClients(),
     rota: 'GET /clients', resposta: { data: [{ id: 'c1' }] }, esperado: [{ id: 'c1' }],
   },
@@ -432,6 +438,7 @@ const DESLIGADOS = [
   ['useStationSuggest sem q', () => H.useStationSuggest()],
   ['useStationSuggest com enabled=false', () => H.useStationSuggest({ q: 'abc', enabled: false })],
   ['useStation sem id', () => H.useStation(undefined)],
+  ['useStationBillingContacts sem id', () => H.useStationBillingContacts(undefined)],
   ['useClients com enabled=false', () => H.useClients({ enabled: false })],
   ['useClientTargetPmm sem cliente', () => H.useClientTargetPmm('')],
   ['useClientTargetPmm com enabled=false', () => H.useClientTargetPmm('c1', { enabled: false })],

@@ -138,3 +138,38 @@ func TestObterEmissora_PerfilEmPortugues(t *testing.T) {
 	require.Nil(t, a["faixas_etarias"])
 	require.Nil(t, a["classe_social"])
 }
+
+func TestObterEmissora_ContatosDeCobranca(t *testing.T) {
+	ctx, pool := mcptest.DBCatalogo(t)
+	est := mcptest.Emissora(t, ctx, pool, "Rádio Cobrança", 0)
+
+	out := chamarTool(t, cfgTeste(pool), "obter_emissora", map[string]any{"emissora_id": est.String()})
+	cc := out["contatos_cobranca"].(map[string]any)
+	require.Equal(t, []any{}, cc["para"])
+	require.Equal(t, []any{}, cc["cc"])
+	require.Equal(t, []any{}, cc["telefones"])
+	require.Nil(t, cc["origem"])
+	require.Contains(t, out["ressalvas"], "Sem e-mail no Para: a emissora não recebe a cobrança semanal do hub.")
+
+	_, err := pool.Exec(ctx, `INSERT INTO station_billing_contacts (station_id, emails_to, emails_cc, phones, source)
+		VALUES ($1, '{opec@radio.test}', '{gerente@radio.test}', '{"(11) 5555-0101"}', 'planilha')`, est)
+	require.NoError(t, err)
+	out = chamarTool(t, cfgTeste(pool), "obter_emissora", map[string]any{"emissora_id": est.String()})
+	cc = out["contatos_cobranca"].(map[string]any)
+	require.Equal(t, []any{"opec@radio.test"}, cc["para"])
+	require.Equal(t, []any{"gerente@radio.test"}, cc["cc"])
+	require.Equal(t, []any{"(11) 5555-0101"}, cc["telefones"])
+	require.Equal(t, "planilha", cc["origem"])
+	require.NotNil(t, cc["atualizado_em"])
+	require.NotContains(t, out["ressalvas"], "Sem e-mail no Para: a emissora não recebe a cobrança semanal do hub.")
+}
+
+// A descrição do obter_emissora diz que os contatos de cobrança vêm nele e que o
+// email_comercial do perfil não é o da cobrança: é o que faz o modelo não
+// confundir os dois.
+func TestObterEmissora_DescricaoCitaOsContatosDeCobranca(t *testing.T) {
+	_, pool := mcptest.DBCatalogo(t)
+	d := descricaoDaTool(t, cfgTeste(pool), "obter_emissora")
+	require.Contains(t, d, "contatos de cobrança (para, cc, telefones)")
+	require.Contains(t, d, "email_comercial do perfil NÃO é o da cobrança")
+}

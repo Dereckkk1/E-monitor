@@ -105,14 +105,7 @@ WHERE c.id = $1`, id).Scan(&c.ID, &c.ClientID, &c.Name, &start, &end, &status, &
 	}
 	c.StartDate = dateOnly(start)
 	c.EndDate = dateOnly(end)
-	switch {
-	case status == "cancelada":
-		c.State = "cancelled"
-	case end.Before(today):
-		c.State = "ended"
-	default:
-		c.State = "active"
-	}
+	c.State = hubCampaignState(status, end, today)
 
 	rows, err := r.pool.Query(ctx, `
 SELECT dps.station_id, dps.type_id, to_char(dps.for_date, 'YYYY-MM-DD'),
@@ -219,4 +212,18 @@ func agrupaPorMes(rows []MonthTypeFailures, stations map[uuid.UUID]MonthlyStatio
 		}
 	}
 	return months
+}
+
+// hubCampaignState: os três estados do contrato com o hub (failures-by-month e
+// billing-context): cancelled | ended | active ("programada" entra em active).
+// `end` e `today` são datas de calendário; `today` é o hoje de São Paulo.
+func hubCampaignState(status string, end, today time.Time) string {
+	switch {
+	case status == "cancelada":
+		return "cancelled"
+	case end.Before(today):
+		return "ended"
+	default:
+		return "active"
+	}
 }

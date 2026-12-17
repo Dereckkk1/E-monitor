@@ -341,6 +341,51 @@ func Settle(day time.Time, plays []Play, cmp Campaign, rules []Rule, override *O
 // a meta do dia — exportada para o MCP (plano_do_dia) não reimplementá-la.
 func RuleCoversDay(r Rule, day time.Time) bool { return ruleCoversDay(r, dateOnlySP(day)) }
 
+// MaterialCountsOnDay diz se uma tocada do material NESTE dia (calendário)
+// poderia entrar na cota da célula — a MESMA decisão do Settle, sem a hora:
+// fora do período da campanha, ou (carve-out) fora do período das regras que
+// nomeiam o material, é out_date (vale mesmo com override); com override, a
+// faixa dele vale para todo material; sem override, material carve-out precisa
+// de uma regra que o nomeie e cubra o dia, e material comum, de uma regra geral
+// que cubra o dia (a seleção de regras do inAnyWindow). `rules` são TODAS as
+// regras da célula, de qualquer dia. `day` é uma DATA, como em RuleCoversDay.
+//
+// Usada pelo contexto da cobrança do hub (catalog.BillingContextRepo) para dizer
+// se havia spot que pudesse tocar no dia: sem nenhum, a falha não é da rádio
+// (spec do hub 2026-12-16-cobranca-emissoras-design, C9).
+func MaterialCountsOnDay(day time.Time, cmp Campaign, materialID uuid.UUID, rules []Rule, override *Override) bool {
+	d := dateOnlySP(day)
+	if d.Before(dateOnlySP(cmp.StartDate)) || d.After(dateOnlySP(cmp.EndDate)) {
+		return false
+	}
+	if carvedOutsidePeriod(d, materialID, rules) {
+		return false
+	}
+	if override != nil {
+		return true
+	}
+	carved := false
+	for _, r := range rules {
+		if len(r.MaterialIDs) > 0 && containsUUID(r.MaterialIDs, materialID) {
+			carved = true
+			break
+		}
+	}
+	for _, r := range rules {
+		specific := len(r.MaterialIDs) > 0
+		if carved != specific {
+			continue // carved usa só específicas; comum usa só gerais
+		}
+		if carved && !containsUUID(r.MaterialIDs, materialID) {
+			continue
+		}
+		if ruleCoversDay(r, d) {
+			return true
+		}
+	}
+	return false
+}
+
 // ruleCoversDay casa data+dia-da-semana de uma regra contra o dia da célula.
 // (No SQL: `for_date BETWEEN r.start_date AND r.end_date` + máscara do DOW.)
 func ruleCoversDay(r Rule, day time.Time) bool {

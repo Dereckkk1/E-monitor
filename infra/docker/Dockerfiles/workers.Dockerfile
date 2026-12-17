@@ -21,6 +21,7 @@ RUN CGO_ENABLED=0 GOOS=linux go build -o /out/import-suggestions-hub ./cmd/impor
 RUN CGO_ENABLED=0 GOOS=linux go build -o /out/revoga-mcp ./cmd/revoga-mcp
 RUN CGO_ENABLED=0 GOOS=linux go build -o /out/registra-cliente-mcp ./cmd/registra-cliente-mcp
 RUN CGO_ENABLED=0 GOOS=linux go build -o /out/passivo-plataforma-anterior ./cmd/passivo-plataforma-anterior
+RUN CGO_ENABLED=0 GOOS=linux go build -o /out/importar-contatos-cobranca ./cmd/importar-contatos-cobranca
 
 FROM alpine:3.19
 # tzdata: necessário para o evidence tiering job carregar America/Sao_Paulo
@@ -46,5 +47,6 @@ COPY --from=builder /out/import-suggestions-hub  /usr/local/bin/import-suggestio
 COPY --from=builder /out/revoga-mcp  /usr/local/bin/revoga-mcp
 COPY --from=builder /out/registra-cliente-mcp  /usr/local/bin/registra-cliente-mcp
 COPY --from=builder /out/passivo-plataforma-anterior  /usr/local/bin/passivo-plataforma-anterior
+COPY --from=builder /out/importar-contatos-cobranca  /usr/local/bin/importar-contatos-cobranca
 EXPOSE 8080
 ENTRYPOINT ["/usr/local/bin/api"]

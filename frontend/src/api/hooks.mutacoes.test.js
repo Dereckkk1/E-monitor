@@ -25,6 +25,10 @@ const MUTACOES = [
   { nome: 'useUpdateStationStreamURL', hook: H.useUpdateStationStreamURL, vars: { id: 's1', url: 'https://example.com/novo.mp3' },
     rota: 'PATCH /stations/s1/stream-url', corpo: { url: 'https://example.com/novo.mp3' }, resposta: { id: 's1' },
     invalida: [['stations'], ['stations', 's1']] },
+  { nome: 'useUpdateStationBillingContacts (rota própria; id sai do corpo)', hook: H.useUpdateStationBillingContacts,
+    vars: { id: 's1', to: ['opec@radio.test'], cc: [], phones: ['(11) 5555-0101'] },
+    rota: 'PUT /stations/s1/billing-contacts', corpo: { to: ['opec@radio.test'], cc: [], phones: ['(11) 5555-0101'] },
+    resposta: { station_id: 's1' }, invalida: [['stations', 's1', 'billing-contacts']] },
 
   // ── Clientes
   { nome: 'useCreateClient', hook: H.useCreateClient, vars: { name: 'Cliente Teste' },

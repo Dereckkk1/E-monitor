@@ -63,6 +63,8 @@ func routerComHub(t *testing.T) http.Handler {
 		PostSaleHub: &handlers.PostSaleHubHandler{},
 		// As falhas por mês para a pauta do CS (spec do hub 2026-12-14).
 		HubFailures: &handlers.HubFailuresHandler{},
+		// O contexto da cobrança semanal às emissoras (spec do hub 2026-12-16).
+		HubBilling: &handlers.HubBillingHandler{},
 	})
 }
 
@@ -216,6 +218,8 @@ func TestRotasHub_AsRotasDeLeituraEstaoRegistradas(t *testing.T) {
 		"GET /v1/internal/hub/post-sale/detailed.csv",
 		// as falhas por mês da pauta do CS (spec do hub 2026-12-14)
 		"GET /v1/internal/hub/campaigns/{campaignID}/failures-by-month",
+		// o contexto da cobrança às emissoras (spec do hub 2026-12-16)
+		"POST /v1/internal/hub/campaigns/{campaignID}/billing-context",
 	}
 	for _, e := range esperadas {
 		require.True(t, registradas[e], "rota não registrada no grupo /hub: %s", e)
@@ -302,4 +306,52 @@ func TestRotasHub_AsClaimsDoMiddlewareChegamAoHandlerDoPosVenda(t *testing.T) {
 	rec = pede(t, h, "/v1/internal/hub/post-sale/detailed.csv?campaign_id=x&from=2026-10-01&to=2026-10-31", "chave-boa", "hub-ok")
 	require.Equal(t, http.StatusBadRequest, rec.Code)
 	require.Contains(t, rec.Body.String(), "invalid campaign_id")
+}
+
+// O contexto da cobrança é POST — o `pede` só faz GET, e um GET num POST passaria
+// pelo middleware do mesmo jeito, medindo a coisa errada.
+func TestRotasHub_OContextoDaCobrancaExigeChaveEClienteLigado(t *testing.T) {
+	h := routerComHub(t)
+	caminho := "/v1/internal/hub/campaigns/" + uuid.NewString() + "/billing-context"
+	casos := []struct {
+		chave, cliente string
+		want           int
+	}{
+		{"", "hub-ok", http.StatusUnauthorized},
+		{"chave-boa", "hub-alheio", http.StatusForbidden},
+		{"chave-boa", "", http.StatusBadRequest},
+	}
+	for _, c := range casos {
+		r := httptest.NewRequest(http.MethodPost, caminho, strings.NewReader(`{}`))
+		if c.chave != "" {
+			r.Header.Set("X-Hub-Platform-Key", c.chave)
+		}
+		if c.cliente != "" {
+			r.Header.Set("X-Hub-Client-Id", c.cliente)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, r)
+		require.Equal(t, c.want, rec.Code, "chave=%q cliente=%q", c.chave, c.cliente)
+	}
+}
+
+// Chave e cliente certos: os 400 abaixo são do HANDLER — só chegam lá se as claims
+// do middleware alcançam o hubScopeClient (sem elas seria 403), e o primeiro prova
+// o nome do parâmetro `{campaignID}`.
+func TestRotasHub_AsClaimsChegamAoHandlerDaCobranca(t *testing.T) {
+	h := routerComHub(t)
+	posta := func(caminho string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodPost, caminho, strings.NewReader(`{}`))
+		r.Header.Set("X-Hub-Platform-Key", "chave-boa")
+		r.Header.Set("X-Hub-Client-Id", "hub-ok")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, r)
+		return rec
+	}
+	rec := posta("/v1/internal/hub/campaigns/nao-e-uuid/billing-context")
+	require.Equal(t, http.StatusBadRequest, rec.Code)
+	require.Contains(t, rec.Body.String(), "invalid campaignID")
+	rec = posta("/v1/internal/hub/campaigns/" + uuid.NewString() + "/billing-context")
+	require.Equal(t, http.StatusBadRequest, rec.Code)
+	require.Contains(t, rec.Body.String(), "items required")
 }

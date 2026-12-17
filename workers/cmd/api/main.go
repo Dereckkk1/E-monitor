@@ -658,6 +658,9 @@ func main() {
 
 	deps := api.Deps{
 		Stations:     &handlers.StationsHandler{Repo: stations, Workers: sup},
+
+		StationBillingContacts: &handlers.StationBillingContactsHandler{Repo: catalog.NewBillingContacts(pool)},
+
 		Clients:      &handlers.ClientsHandler{Repo: clients, Hub: hub.New(cfg.HubURL, cfg.HubPlatformKey)},
 		Campaigns:    campaignsHandler,
 		Commercials:  &handlers.CommercialsHandler{Repo: commercials, NATS: nc, MastersPath: cfg.MastersPath, Supervisor: sup, Log: logger},
@@ -746,6 +749,10 @@ func main() {
 			Repo:   catalog.NewCampaignFailures(pool),
 			Portal: cfg.NotificationsBaseURL,
 			Log:    logger,
+		},
+		HubBilling: &handlers.HubBillingHandler{
+			Repo: catalog.NewBillingContext(pool),
+			Log:  logger,
 		},
 		Me:                    handlers.NewMeHandler(usersRepo),
 		Reports:               &handlers.ReportsHandler{Detections: detections, CampaignRepo: campaigns, Pool: pool},

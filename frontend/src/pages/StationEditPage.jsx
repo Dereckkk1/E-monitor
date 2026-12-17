@@ -4,6 +4,7 @@ import { useStation, useUpdateStation } from '../api/hooks'
 import StationAvatar from '../components/StationAvatar'
 import RSelect from '../components/RSelect'
 import CalibrationPanel from '../components/CalibrationPanel'
+import BillingContactsPanel from '../components/BillingContactsPanel'
 
 const BAND_OPTIONS = [
   { value: 'FM', label: 'FM' },
@@ -518,7 +519,7 @@ export default function StationEditPage() {
               <Field label="PMM">
                 <input className="input" type="number" min="0" value={form.pmm} onChange={e => setF('pmm', e.target.value)} />
               </Field>
-              <Field label="E-mail comercial">
+              <Field label="E-mail comercial" hint="Do catálogo. A cobrança usa os Contatos de cobrança, abaixo.">
                 <input className="input" type="email" value={form.commercial_email} onChange={e => setF('commercial_email', e.target.value)} />
               </Field>
               <Field label="Website">
@@ -528,6 +529,8 @@ export default function StationEditPage() {
                 <input className="input" type="number" min="1900" max="2100" value={form.foundation_year} onChange={e => setF('foundation_year', e.target.value)} />
               </Field>
             </Section>
+
+            <BillingContactsPanel stationId={id} />
 
             {/* Quick preview */}
             <Section title="Pré-visualização">
