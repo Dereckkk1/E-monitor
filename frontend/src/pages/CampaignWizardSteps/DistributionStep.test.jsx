@@ -381,4 +381,31 @@ describe('DistributionStep — regras', () => {
     fireEvent.click(screen.getByRole('button', { name: 'OK' }))
     expect(screen.getByRole('heading', { name: 'Nova regra' })).toBeTruthy()
   })
+
+  // A recusa do servidor (acoes.Recusa → http.Error) chega como TEXTO, e é ela que
+  // diz o que corrigir: a mensagem genérica escondia o motivo.
+  test('a recusa do servidor em texto aparece no aviso, com a primeira letra maiúscula', async () => {
+    const motivo = 'o período da regra (01/01/2026 a 31/03/2026) sai do período da campanha (02/03/2026 a 31/03/2026): o início é anterior ao início da campanha.\n'
+    await montar({}, { 'POST /campaigns/camp-1/distribution-rules': erroApi(400, motivo) })
+    await screen.findByText('Conjunto Teste')
+    fireEvent.click(screen.getByRole('button', { name: 'Nova regra' }))
+    await screen.findByRole('heading', { name: 'Nova regra' })
+    fireEvent.click(painel().getByRole('button', { name: /^Spot 30s/ }))
+    fireEvent.click(painel().getByRole('button', { name: /Rádio Teste FM/ }))
+    fireEvent.click(painel().getByRole('button', { name: 'Adicionar regra' }))
+    expect(await screen.findByText(
+      'O período da regra (01/01/2026 a 31/03/2026) sai do período da campanha (02/03/2026 a 31/03/2026): o início é anterior ao início da campanha.',
+    )).toBeTruthy()
+  })
+
+  test('erro 500 em texto não vaza para a tela: fica a mensagem genérica', async () => {
+    await montar({}, { 'POST /campaigns/camp-1/distribution-rules': erroApi(500, 'internal error\n') })
+    await screen.findByText('Conjunto Teste')
+    fireEvent.click(screen.getByRole('button', { name: 'Nova regra' }))
+    await screen.findByRole('heading', { name: 'Nova regra' })
+    fireEvent.click(painel().getByRole('button', { name: /^Spot 30s/ }))
+    fireEvent.click(painel().getByRole('button', { name: /Rádio Teste FM/ }))
+    fireEvent.click(painel().getByRole('button', { name: 'Adicionar regra' }))
+    expect(await screen.findByText('Erro ao salvar regra. Verifique os campos e tente novamente.')).toBeTruthy()
+  })
 })

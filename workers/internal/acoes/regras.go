@@ -3,6 +3,7 @@ package acoes
 import (
 	"context"
 	"errors"
+	"fmt"
 	"regexp"
 	"strconv"
 	"strings"
@@ -103,10 +104,72 @@ func segundosDoHorario(s string) (int, bool) {
 	return h*3600 + m*60 + seg, true
 }
 
+// conferirVigencia recusa a regra cujo período sai do período da campanha.
+//
+// A meta da grade (daily_play_summary, migração 0065) é gerada pelas datas da
+// REGRA, sem corte pela campanha: uma regra que começa antes da campanha passa a
+// cobrar inserção — e a acusar falha, na grade, no painel de falhas e na pauta
+// do CS no hub — em dias em que a campanha não existia. Caso real de 2026-12:
+// regras salvas pela tela com início em 01/01/2026 e 01/03/2026 numa campanha
+// de 07/12/2026 (o min/max do <input type="date"> não segura o
+// ano digitado à mão). O MCP (conferirRegra) e o ProgramarCampanha já recusavam;
+// a rota da tela, não.
+//
+// Na edição (anterior != nil), a regra que JÁ estava fora e cujas datas a
+// chamada não mudou passa — o mesmo critério do MCP: editar outro campo não é o
+// lugar de travar um dado antigo, e a tela manda as datas guardadas de volta em
+// todo PUT. Mexeu numa das datas, as duas têm de caber no período.
+func (s *Servico) conferirVigencia(ctx context.Context, campanhaID uuid.UUID, in EntradaRegra, anterior *catalog.DistributionRule) error {
+	// Os handlers montam um Servico parcial (só o que usam): sem Campanhas, falhar
+	// alto (500) — nem pular a conferência calado, nem nil pointer.
+	if s.Campanhas == nil {
+		return errors.New("acoes: Campanhas não configurada (a conferência da vigência da regra precisa dela)")
+	}
+	camp, err := s.Campanhas.Get(ctx, campanhaID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return &Recusa{Codigo: CodigoNaoEncontrado, Mensagem: "campanha não encontrada"}
+	}
+	if err != nil {
+		return err
+	}
+	ini, fim := diaCivil(in.Inicio), diaCivil(in.Fim)
+	cIni, cFim := diaCivil(camp.StartDate), diaCivil(camp.EndDate)
+	antes, depois := ini < cIni, fim > cFim
+	if !antes && !depois {
+		return nil
+	}
+	if anterior != nil && ini == diaCivil(anterior.StartDate) && fim == diaCivil(anterior.EndDate) {
+		return nil
+	}
+	var quais []string
+	if antes {
+		quais = append(quais, "o início é anterior ao início da campanha")
+	}
+	if depois {
+		quais = append(quais, "o fim é posterior ao fim da campanha")
+	}
+	return entradaInvalida(fmt.Sprintf(
+		"o período da regra (%s a %s) sai do período da campanha (%s a %s): %s. "+
+			"A regra só vale dentro do período da campanha — fora dele, a grade cobraria inserção em dias sem campanha. "+
+			"Para valer fora, altere antes as datas da campanha.",
+		diaBR(in.Inicio), diaBR(in.Fim), diaBR(camp.StartDate), diaBR(camp.EndDate), strings.Join(quais, " e ")))
+}
+
+// diaCivil é a data de calendário (AAAA-MM-DD), comparável como texto. As datas
+// da regra e da campanha são colunas DATE: chegam à meia-noite UTC, e a hora não
+// conta.
+func diaCivil(t time.Time) string { return t.Format("2006-01-02") }
+
+// diaBR é a data como a tela a mostra (DD/MM/AAAA).
+func diaBR(t time.Time) string { return t.Format("02/01/2006") }
+
 // CriarRegra grava a regra e recategoriza em segundo plano as veiculações da
 // campanha que ela pode afetar (tipo da regra, período inteiro da campanha).
 func (s *Servico) CriarRegra(ctx context.Context, campanhaID uuid.UUID, in EntradaRegra) (*catalog.DistributionRule, error) {
 	if err := validarRegra(in); err != nil {
+		return nil, err
+	}
+	if err := s.conferirVigencia(ctx, campanhaID, in, nil); err != nil {
 		return nil, err
 	}
 	regra, err := s.Regras.Create(ctx, in.paraCatalogo(campanhaID))
@@ -148,6 +211,9 @@ func (s *Servico) EditarRegra(ctx context.Context, campanhaID, regraID uuid.UUID
 	}
 	anterior, err := s.regraDaCampanha(ctx, campanhaID, regraID)
 	if err != nil {
+		return err
+	}
+	if err := s.conferirVigencia(ctx, campanhaID, in, anterior); err != nil {
 		return err
 	}
 	if err := s.Regras.Update(ctx, regraID, in.paraCatalogo(campanhaID)); err != nil {

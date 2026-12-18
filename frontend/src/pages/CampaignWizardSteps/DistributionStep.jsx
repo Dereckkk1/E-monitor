@@ -328,8 +328,8 @@ export default function DistributionStep({
         }
       }
       setRuleEditOpen(false)
-    } catch {
-      window.alert('Erro ao salvar regra. Verifique os campos e tente novamente.')
+    } catch (err) {
+      window.alert(mensagemDaRecusaDeRegra(err))
     }
   }
 
@@ -713,6 +713,20 @@ function PendingDraftsBar({ count, committing, onDiscard, onCommit }) {
       </button>
     </div>
   )
+}
+
+// A recusa de regra (acoes.Recusa → http.Error) chega como TEXTO puro, em 400 ou
+// 422, e é ela que diz o que corrigir — por exemplo, o período fora da campanha.
+// Corpo em JSON traz código de máquina, não frase; e 500 ("internal error") nunca
+// vai para a tela.
+function mensagemDaRecusaDeRegra(err) {
+  const status = err?.response?.status
+  const corpo = err?.response?.data
+  if ((status === 400 || status === 422) && typeof corpo === 'string' && corpo.trim()) {
+    const texto = corpo.trim()
+    return texto.charAt(0).toUpperCase() + texto.slice(1)
+  }
+  return 'Erro ao salvar regra. Verifique os campos e tente novamente.'
 }
 
 // ── Rótulos derivados da regra (assinatura escaneável) ──────────────────

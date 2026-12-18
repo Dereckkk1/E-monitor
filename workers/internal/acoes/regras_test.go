@@ -192,6 +192,100 @@ func TestEditarRegra_EntradaInvalidaNaoGrava(t *testing.T) {
 	require.EqualValues(t, 1, atual.PlaysPerDay)
 }
 
+// A meta da grade sai das datas da REGRA (daily_play_summary), sem corte pela
+// campanha: uma regra que começa antes da campanha acusa falha em dias em que a
+// campanha não existia (caso real, 2026-12). A rota da tela gravava.
+func TestCriarRegra_ForaDaVigenciaDaCampanhaEhRecusadaENaoGrava(t *testing.T) {
+	for nome, caso := range map[string]struct {
+		ini, fim string
+		cita     []string
+	}{
+		"início antes da campanha": {"2026-01-01", "2026-06-30", []string{"01/01/2026", "01/06/2026", "início"}},
+		"fim depois da campanha":   {"2026-06-01", "2026-07-15", []string{"15/07/2026", "30/06/2026", "fim"}},
+		"os dois de fora":          {"2026-05-31", "2026-07-01", []string{"31/05/2026", "01/07/2026", "início", "fim"}},
+	} {
+		t.Run(nome, func(t *testing.T) {
+			c := novoCenario(t)
+			e := c.entradaRegra(c.tipoA, "08:00", "12:00", 1)
+			e.Inicio, e.Fim = dia(caso.ini), dia(caso.fim)
+
+			_, err := c.srv.CriarRegra(c.ctx, c.campanha, e)
+
+			r := recusaDe(t, err)
+			require.Equal(t, CodigoEntradaInvalida, r.Codigo)
+			for _, trecho := range caso.cita {
+				require.Contains(t, r.Mensagem, trecho)
+			}
+			require.Zero(t, c.contaRegras(t))
+			c.exigeCategoria(t, "bonus") // nada recategorizado
+		})
+	}
+}
+
+// Os handlers montam um acoes.Servico parcial, só com o que usam: um Servico sem
+// Campanhas não pode gravar regra sem conferir a vigência, nem derrubar o
+// processo com nil pointer. Falha alto, como ProgramarCampanha sem Programacao.
+func TestCriarRegra_SemCampanhasNoServicoFalhaSemPanicoESemGravar(t *testing.T) {
+	s := &Servico{} // nem Regras: se a conferência deixasse passar, o Create estouraria
+	e := EntradaRegra{
+		TipoID: uuid.New(), EmissoraIDs: []uuid.UUID{uuid.New()},
+		Inicio: dia("2026-06-01"), Fim: dia("2026-06-30"),
+		MascaraDias: 127, HoraInicio: "08:00", HoraFim: "12:00", InsercoesPorDia: 1,
+	}
+
+	_, err := s.CriarRegra(context.Background(), uuid.New(), e)
+
+	require.ErrorContains(t, err, "Campanhas")
+	var r *Recusa
+	require.False(t, errors.As(err, &r), "falta de configuração não é recusa de negócio (vira 500)")
+}
+
+func TestEditarRegra_ParaForaDaVigenciaEhRecusadaENaoGrava(t *testing.T) {
+	c := novoCenario(t)
+	regra, err := c.srv.CriarRegra(c.ctx, c.campanha, c.entradaRegra(c.tipoA, "08:00", "12:00", 1))
+	require.NoError(t, err)
+
+	fora := c.entradaRegra(c.tipoA, "08:00", "12:00", 2)
+	fora.Inicio = dia("2026-01-01")
+	err = c.srv.EditarRegra(c.ctx, c.campanha, regra.ID, fora)
+
+	r := recusaDe(t, err)
+	require.Equal(t, CodigoEntradaInvalida, r.Codigo)
+	require.Contains(t, r.Mensagem, "01/01/2026")
+	atual, gerr := c.srv.Regras.Get(c.ctx, regra.ID)
+	require.NoError(t, gerr)
+	require.Equal(t, "2026-06-01", atual.StartDate.Format("2006-01-02"))
+	require.EqualValues(t, 1, atual.PlaysPerDay)
+}
+
+// A regra que JÁ está fora (gravada antes desta conferência) não trava a edição
+// de outro campo — o mesmo critério do MCP (conferirRegra): só a data que a
+// chamada MUDA é conferida. Mexer na data exige pô-la dentro do período.
+func TestEditarRegra_LegadaForaDaVigencia_SoAsDatasQueMudamSaoConferidas(t *testing.T) {
+	c := novoCenario(t)
+	legada := c.entradaRegra(c.tipoA, "08:00", "12:00", 1)
+	legada.Inicio = dia("2026-01-01")
+	regra, err := c.srv.Regras.Create(c.ctx, legada.paraCatalogo(c.campanha)) // por fora da ação
+	require.NoError(t, err)
+
+	outroCampo := legada
+	outroCampo.InsercoesPorDia = 2
+	require.NoError(t, c.srv.EditarRegra(c.ctx, c.campanha, regra.ID, outroCampo))
+
+	outraDataDeFora := outroCampo
+	outraDataDeFora.Inicio = dia("2026-02-01")
+	require.Equal(t, CodigoEntradaInvalida, recusaDe(t, c.srv.EditarRegra(c.ctx, c.campanha, regra.ID, outraDataDeFora)).Codigo)
+
+	corrigida := outroCampo
+	corrigida.Inicio = dia("2026-06-01")
+	require.NoError(t, c.srv.EditarRegra(c.ctx, c.campanha, regra.ID, corrigida))
+
+	atual, gerr := c.srv.Regras.Get(c.ctx, regra.ID)
+	require.NoError(t, gerr)
+	require.Equal(t, "2026-06-01", atual.StartDate.Format("2006-01-02"))
+	require.EqualValues(t, 2, atual.PlaysPerDay)
+}
+
 func TestApagarRegra_ApagaERecategorizaACampanha(t *testing.T) {
 	c := novoCenario(t)
 	regra, err := c.srv.CriarRegra(c.ctx, c.campanha, c.entradaRegra(c.tipoA, "08:00", "12:00", 1))

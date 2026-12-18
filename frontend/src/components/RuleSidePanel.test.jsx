@@ -197,6 +197,81 @@ describe('RuleSidePanel — escopo por material', () => {
   })
 })
 
+// O min/max do <input type="date"> não segura o ano digitado à mão: foi assim que
+// regras com início em 01/01/2026 entraram numa campanha de 07/12/2026 e a grade
+// passou a cobrar meta em dias sem campanha (caso real, 2026-12).
+describe('RuleSidePanel — período dentro da campanha', () => {
+  const escolherTipoEEmissora = () => {
+    fireEvent.click(screen.getByRole('button', { name: /Spot 30s/ }))
+    fireEvent.click(screen.getByRole('button', { name: /Rádio Teste FM/ }))
+  }
+
+  test('início digitado antes da campanha bloqueia e diz por quê', () => {
+    const { onSubmit } = montar()
+    escolherTipoEEmissora()
+    fireEvent.change(screen.getByDisplayValue('2026-03-01'), { target: { value: '2026-01-01' } })
+    expect(screen.getByRole('alert').textContent)
+      .toContain('O início (01/01/2026) é anterior ao início da campanha (01/03/2026).')
+    expect(adicionar().disabled).toBe(true)
+    fireEvent.click(adicionar())
+    expect(onSubmit).not.toHaveBeenCalled()
+  })
+
+  test('fim depois da campanha bloqueia', () => {
+    montar()
+    escolherTipoEEmissora()
+    fireEvent.change(screen.getByDisplayValue('2026-03-31'), { target: { value: '2026-04-15' } })
+    expect(screen.getByRole('alert').textContent)
+      .toContain('O fim (15/04/2026) é posterior ao fim da campanha (31/03/2026).')
+    expect(adicionar().disabled).toBe(true)
+  })
+
+  test('fim antes do início bloqueia', () => {
+    montar()
+    escolherTipoEEmissora()
+    fireEvent.change(screen.getByDisplayValue('2026-03-01'), { target: { value: '2026-03-20' } })
+    fireEvent.change(screen.getByDisplayValue('2026-03-31'), { target: { value: '2026-03-10' } })
+    expect(screen.getByRole('alert').textContent).toContain('O fim do período é anterior ao início.')
+    expect(adicionar().disabled).toBe(true)
+  })
+
+  test('de volta para dentro do período, o aviso some e libera', () => {
+    montar()
+    escolherTipoEEmissora()
+    fireEvent.change(screen.getByDisplayValue('2026-03-01'), { target: { value: '2026-01-01' } })
+    fireEvent.change(screen.getByDisplayValue('2026-01-01'), { target: { value: '2026-03-02' } })
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(adicionar().disabled).toBe(false)
+  })
+
+  test('regra antiga já fora: avisa sem travar enquanto as datas são as gravadas; mexer nelas exige o período', () => {
+    const { onSubmit } = montar({
+      mode: 'edit',
+      initial: {
+        id: 'r1', type_id: 't-spot', station_ids: ['st-1'], material_ids: [], name: '',
+        start_date: '2026-01-01T00:00:00Z', end_date: '2026-03-31T00:00:00Z',
+        weekday_mask: 62, time_start: '06:00:00', time_end: '08:00:00', plays_per_day: 2,
+      },
+    })
+    const salvar = () => screen.getByRole('button', { name: 'Salvar' })
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.getByRole('status').textContent)
+      .toContain('O início (01/01/2026) é anterior ao início da campanha (01/03/2026).')
+    expect(salvar().disabled).toBe(false)
+    fireEvent.click(salvar())
+    expect(onSubmit.mock.calls[0][0]).toMatchObject({ start_date: '2026-01-01', end_date: '2026-03-31' })
+
+    fireEvent.change(screen.getByDisplayValue('2026-01-01'), { target: { value: '2026-02-01' } })
+    expect(screen.getByRole('alert')).toBeTruthy()
+    expect(salvar().disabled).toBe(true)
+
+    fireEvent.change(screen.getByDisplayValue('2026-02-01'), { target: { value: '2026-03-01' } })
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.queryByRole('status')).toBeNull()
+    expect(salvar().disabled).toBe(false)
+  })
+})
+
 describe('RuleSidePanel — edição e fechamento', () => {
   const INICIAL = {
     id: 'r1', type_id: 't-spot', station_ids: ['st-1'], material_ids: [], name: 'Regra Teste',

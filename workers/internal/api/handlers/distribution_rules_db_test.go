@@ -179,6 +179,35 @@ func TestRegraHTTP_Create_DataInvalidaDa400ComOTextoDeSempre(t *testing.T) {
 	require.Zero(t, c.contaRegras(t))
 }
 
+// A costura rota → ação da conferência de vigência: o handler monta o próprio
+// acoes.Servico, e sem a campanha nele a conferência não tem o período para
+// comparar. A recusa volta em 400 com o TEXTO (a tela o mostra), nas duas rotas.
+func TestRegraHTTP_ForaDaVigenciaDaCampanhaDa400ComOMotivo(t *testing.T) {
+	c := novoCenarioRegra(t)
+	r := roteadorRegras(c.handlerRegras())
+	base := "/campaigns/" + c.campanha.String() + "/distribution-rules"
+
+	fora := c.corpoRegra(c.tipoA, "08:00", "12:00", 1)
+	fora["start_date"] = "2026-01-01"
+	rec := chamaRegra(t, r, http.MethodPost, base, fora)
+	require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+	require.Contains(t, rec.Body.String(), "o período da regra (01/01/2026 a 30/06/2026) sai do período da campanha (01/06/2026 a 30/06/2026)")
+	require.Zero(t, c.contaRegras(t))
+
+	rec = chamaRegra(t, r, http.MethodPost, base, c.corpoRegra(c.tipoA, "08:00", "12:00", 1))
+	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
+	var criada struct {
+		ID uuid.UUID `json:"id"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &criada))
+
+	fora["end_date"] = "2026-07-15"
+	fora["start_date"] = "2026-06-01"
+	rec = chamaRegra(t, r, http.MethodPut, base+"/"+criada.ID.String(), fora)
+	require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+	require.Contains(t, rec.Body.String(), "o fim é posterior ao fim da campanha")
+}
+
 func TestRegraHTTP_Update_204SubstituiTudoERecategoriza(t *testing.T) {
 	c := novoCenarioRegra(t)
 	regra := mcptest.Regra(t, c.ctx, c.pool, c.campanha, c.tipoA, c.emissora, "2026-06-01", "2026-06-30", 127, "08:00", "12:00", 1)

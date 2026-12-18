@@ -17,9 +17,11 @@ import (
 
 type DistributionRulesHandler struct {
 	Repo *catalog.DistributionRules
-	// CampaignRepo: só usado por ListByCampaign pra scope check (404
-	// anti-oracle quando viewer pede regras de campanha de outro cliente).
-	// Nil-safe — quem só faz writes (admin/operator) pode passar nil.
+	// CampaignRepo: o scope check de ListByCampaign (404 anti-oracle quando
+	// viewer pede regras de campanha de outro cliente) E, nas escritas, a
+	// conferência de que o período da regra cabe no da campanha
+	// (acoes.conferirVigencia). Obrigatório para Create/Update: sem ele as
+	// escritas dão 500.
 	CampaignRepo *catalog.Campaigns
 	// EmSegundoPlano roda a recategorização que não pode atrasar a resposta.
 	// nil = goroutine (produção); os testes injetam um executor que espera.
@@ -30,7 +32,7 @@ type DistributionRulesHandler struct {
 // regra de negócio (validação, gravação, recategorização) mora em
 // internal/acoes: o MCP chama as mesmas funções.
 func (h *DistributionRulesHandler) servico() *acoes.Servico {
-	return &acoes.Servico{Regras: h.Repo, EmSegundoPlano: h.EmSegundoPlano}
+	return &acoes.Servico{Regras: h.Repo, Campanhas: h.CampaignRepo, EmSegundoPlano: h.EmSegundoPlano}
 }
 
 type rulePayload struct {

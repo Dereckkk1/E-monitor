@@ -38,6 +38,30 @@ function toTimeInput(t) {
   if (!t) return ''
   return String(t).slice(0, 5)
 }
+// "2026-03-01" → "01/03/2026"
+function dataBR(ymd) {
+  const [a, m, d] = String(ymd).split('-')
+  return `${d}/${m}/${a}`
+}
+
+// O que há de errado no período da regra, em frases para a pessoa ler. O min/max
+// do <input type="date"> NÃO segura a data digitada à mão: o ano digitado passa, o
+// campo só fica :invalid e o React recebe o valor. Foi assim que regras com início
+// em 01/01/2026 entraram numa campanha de 07/12/2026 (caso real, 2026-12) e a grade
+// passou a cobrar meta — e a pauta do CS a mostrar falha — em dias sem campanha.
+// O servidor também recusa (acoes.conferirVigencia); aqui é para ver antes de salvar.
+// Datas YYYY-MM-DD comparam como texto.
+function problemasDoPeriodo(inicio, fim, campanhaInicio, campanhaFim) {
+  const fora = [], ordem = []
+  if (inicio && fim && fim < inicio) ordem.push('O fim do período é anterior ao início.')
+  if (inicio && campanhaInicio && inicio < campanhaInicio) {
+    fora.push(`O início (${dataBR(inicio)}) é anterior ao início da campanha (${dataBR(campanhaInicio)}).`)
+  }
+  if (fim && campanhaFim && fim > campanhaFim) {
+    fora.push(`O fim (${dataBR(fim)}) é posterior ao fim da campanha (${dataBR(campanhaFim)}).`)
+  }
+  return { fora, ordem }
+}
 
 export default function RuleSidePanel({
   open, onClose, onSubmit, onDelete,
@@ -120,12 +144,21 @@ export default function RuleSidePanel({
     })
   }
 
+  const periodo = problemasDoPeriodo(startDate, endDate, toDateInput(campaignStart), toDateInput(campaignEnd))
+  // A regra antiga que JÁ estava fora do período (gravada antes desta conferência)
+  // não trava a edição de outro campo enquanto as datas são as gravadas — o mesmo
+  // critério do servidor e do MCP. Mexeu numa data, as duas têm de caber.
+  const datasGravadas = isEdit &&
+    startDate === toDateInput(initial?.start_date) && endDate === toDateInput(initial?.end_date)
+  const periodoBloqueia = periodo.ordem.length > 0 || (periodo.fora.length > 0 && !datasGravadas)
+
   function isValid() {
     return typeIds.length > 0 &&
       stationIds.length > 0 &&
       startDate && endDate &&
       timeStart && timeEnd &&
-      playsPerDay >= 1 && playsPerDay <= 100
+      playsPerDay >= 1 && playsPerDay <= 100 &&
+      !periodoBloqueia
   }
 
   function submit() {
@@ -486,6 +519,21 @@ export default function RuleSidePanel({
                 onChange={e => setEndDate(e.target.value)} style={inputStyle} />
             </div>
           </div>
+          {periodoBloqueia ? (
+            <div role="alert" style={periodoErro}>
+              {[...periodo.ordem, ...periodo.fora].map(m => <p key={m} style={periodoLinha}>{m}</p>)}
+              {periodo.fora.length > 0 && (
+                <p style={periodoLinha}>A regra só vale dentro do período da campanha.</p>
+              )}
+            </div>
+          ) : periodo.fora.length > 0 ? (
+            <div role="status" style={periodoAviso}>
+              {periodo.fora.map(m => <p key={m} style={periodoLinha}>{m}</p>)}
+              <p style={periodoLinha}>
+                Este período já estava gravado assim. Corrija as datas para a regra valer só dentro da campanha.
+              </p>
+            </div>
+          ) : null}
         </div>
 
         <div style={{
@@ -529,6 +577,22 @@ const inputStyle = {
 }
 
 const twoCol = { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginBottom: 16 }
+
+// Período fora da campanha: a caixa tingida do código do hub (BasicDataStep, §4.3),
+// com o texto escurecido a 72% — a cor de status crua não passa de 4,5:1 (o âmbar
+// dá 2,89:1). Medido lá contra o fundo do próprio bloco: vermelho 6,93:1, âmbar 4,80:1.
+function caixaDoPeriodo(cor) {
+  return {
+    margin: '-6px 0 16px', padding: '8px 10px', borderRadius: 'var(--radius-md)',
+    fontSize: 12, lineHeight: 1.5,
+    background: `color-mix(in srgb, ${cor} 9%, var(--c-surface))`,
+    border: `1px solid color-mix(in srgb, ${cor} 30%, var(--c-surface))`,
+    color: `color-mix(in srgb, ${cor} 72%, #000)`,
+  }
+}
+const periodoErro = caixaDoPeriodo('var(--c-danger)')
+const periodoAviso = caixaDoPeriodo('var(--c-warning)')
+const periodoLinha = { margin: 0 }
 const chipRow = { display: 'flex', flexWrap: 'wrap', gap: 5 }
 const chip = {
   padding: '5px 10px', borderRadius: 'var(--radius-full)', background: 'var(--c-surface-2)', color: 'var(--c-text-2)',
